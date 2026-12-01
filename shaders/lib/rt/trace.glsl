@@ -1,0 +1,122 @@
+#ifndef LUCULENT_RT_TRACE
+#define LUCULENT_RT_TRACE
+#include "/lib/rt/scene.glsl"
+uniform sampler2D rtBlockAtlas;
+
+// Uniform budgets keep large bounded terrain loops compact in the native driver.
+uniform int rtRaySteps;
+uniform int rtBinLimit;
+const int RT_CLEAR = 0;
+const int RT_HIT = 1;
+const int RT_UNKNOWN = 2;
+const int RT_INCOMPLETE = 3;
+struct RtHit {
+    float distance;
+    vec3 normal;
+    vec3 albedo;
+    vec3 light;
+    bool glass;
+};
+
+// Test a two-sided native triangle. The geometric normal always faces the
+// incoming ray. Cutout terrain uses the original UVs and active resource pack.
+bool rtIntersect(uint id, vec3 origin, vec3 ray, float low, inout RtHit hit) {
+    RtTriangle tri = rtTriangles[id];
+    vec3 p = cross(ray, tri.ac);
+    float det = dot(tri.ab, p);
+    if (abs(det) < 1e-7) return false;
+    vec3 t = origin - tri.a;
+    float u = dot(t, p) / det;
+    if (u < -0.00001 || u > 1.00001) return false;
+    vec3 q = cross(t, tri.ab);
+    float v = dot(ray, q) / det;
+    if (v < -0.00001 || u + v > 1.00001) return false;
+    float distance = dot(tri.ac, q) / det;
+    if (distance < low || distance >= hit.distance) return false;
+    vec4 colour = unpackUnorm4x8(tri.tint);
+    if ((tri.flags & 1u) != 0u) {
+        ivec2 bit = clamp(ivec2(vec2(u, v) * 4.0), ivec2(0), ivec2(3));
+        if ((tri.actorAlpha & (1u << uint(bit.x + 4 * bit.y))) == 0u) return false;
+    } else {
+        vec2 uv = unpackUnorm2x16(tri.uvA) * (1.0 - u - v)
+            + unpackUnorm2x16(tri.uvB) * u + unpackUnorm2x16(tri.uvC) * v;
+        colour *= textureLod(rtBlockAtlas, uv, 0.0);
+        if (colour.a < 0.1) return false;
+    }
+    hit.distance = distance;
+    hit.normal = normalize(cross(tri.ab, tri.ac)) * sign(det);
+    hit.albedo = pow(max(colour.rgb, vec3(0.0)), vec3(2.2));
+    hit.light = unpackUnorm4x8(tri.lighting).rgb;
+    hit.glass = (tri.flags & 2u) != 0u;
+    return true;
+}
+
+// Two-block DDA visits bins in increasing distance. An incomplete list or a
+// ray leaving the capture box has a distinct result from a verified clear ray.
+int rtFirstHit(vec3 origin, vec3 ray, float limit, out RtHit hit) {
+    hit.distance = limit;
+    if (rtFrame != uint(frameCounter) + 1u) return RT_UNKNOWN;
+    if ((rtOverflow & 2u) != 0u) return RT_INCOMPLETE;
+    ivec3 cell = rtBin(origin);
+    ivec3 stepCell = ivec3(sign(ray));
+    vec3 stride = 2.0 / max(abs(ray), vec3(1e-12));
+    vec3 lower = vec3(cell * 2 - rtExtent / 2);
+    vec3 edge = lower + step(vec3(0.0), ray) * 2.0;
+    vec3 next = abs(edge - origin) * stride * 0.5;
+    next = mix(vec3(1e20), next, notEqual(stepCell, ivec3(0)));
+    float low = 0.001;
+    for (int i = 0; i < rtRaySteps; ++i) {
+        if (!rtInGrid(cell)) return RT_UNKNOWN;
+        ivec3 macro = cell / 4;
+        if (rtMacro[macro.x + 8 * (macro.y + 4 * macro.z)] == 0u) {
+            ivec3 remainder = cell & 3;
+            ivec3 cellsToEdge = mix(remainder, 3 - remainder, greaterThan(stepCell, ivec3(0)));
+            vec3 macroEdge = next + vec3(cellsToEdge) * stride;
+            float crossing = min(macroEdge.x, min(macroEdge.y, macroEdge.z));
+            if (crossing >= limit) return RT_CLEAR;
+            vec3 passed = floor(max(vec3(0.0), (vec3(crossing + 0.00001) - next) / stride + 1.0));
+            cell += stepCell * ivec3(passed);
+            next += stride * passed;
+            low = max(0.001, crossing - 0.0001);
+            continue;
+        }
+        int bin = rtBinIndex(cell);
+        if (rtIncomplete[bin] != 0u) return RT_INCOMPLETE;
+        float crossing = min(next.x, min(next.y, next.z));
+        hit.distance = min(crossing + 0.0001, limit);
+        uint link = rtHeads[bin];
+        bool found = false;
+        for (int n = 0; link != 0u && n < rtBinLimit; ++n) {
+            uvec2 node = rtLinks[link - 1u];
+            if (rtIntersect(node.y, origin, ray, low, hit)) found = true;
+            link = node.x;
+        }
+        if (link != 0u) return RT_INCOMPLETE;
+        if (found) return RT_HIT;
+        if (crossing >= limit) return RT_CLEAR;
+        bvec3 advance = lessThanEqual(next, vec3(crossing + 0.000001));
+        cell += stepCell * ivec3(advance);
+        next += stride * vec3(advance);
+        low = max(0.001, crossing - 0.0001);
+    }
+    return RT_UNKNOWN;
+}
+
+// Follow transparent intersections on the same ray until the light, an opaque
+// surface, or a known cache limit is reached. tint is applied per interface.
+vec3 rtVisibility(vec3 origin, vec3 direction, float distance) {
+    vec3 throughput = vec3(1.0);
+    for (int layer = 0; layer < 8; ++layer) {
+        if (distance <= 0.002) return throughput;
+        RtHit hit;
+        int state = rtFirstHit(origin, direction, distance, hit);
+        if (state == RT_CLEAR) return throughput;
+        if (state != RT_HIT || !hit.glass) return vec3(0.0);
+        throughput *= mix(vec3(1.0), sqrt(hit.albedo), 0.65);
+        float travel = hit.distance + 0.002;
+        origin += direction * travel;
+        distance -= travel;
+    }
+    return vec3(0.0);
+}
+#endif

@@ -3,7 +3,6 @@
 #define LIB_SHADOW_FILTER_GLSL
 
 // 透明几何在 shadowtex0，仅不透明几何在 shadowtex1；shadowcolor0 记录最近投影体类别。
-uniform sampler2D shadowtex0;
 uniform sampler2D shadowtex1;
 uniform sampler2D shadowcolor0;
 

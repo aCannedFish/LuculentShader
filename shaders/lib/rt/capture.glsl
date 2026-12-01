@@ -1,0 +1,53 @@
+// Register actual shadow-draw triangles before rasterization. Water is the ray
+// origin interface. Its refraction stays in Luculent's independent water path.
+void rtCaptureTriangle() {
+    if (abs(gCaster[0] - 3.0) < 0.1 || (!isTerrainStage() && !isActorStage())) return;
+    vec3 a = gNativePosition[0];
+    vec3 b = gNativePosition[1];
+    vec3 c = gNativePosition[2];
+    vec3 ab = b - a;
+    vec3 ac = c - a;
+    vec3 area = cross(ab, ac);
+    if (dot(area, area) < 1e-12) return;
+    ivec3 first = max(rtBin(min(a, min(b, c)) - 0.0001), ivec3(0));
+    ivec3 last = min(rtBin(max(a, max(b, c)) + 0.0001), rtGrid - 1);
+    if (any(greaterThan(first, last))) return;
+
+    uint id = atomicAdd(rtTriangleCount, 1u);
+    if (id < rtTriangleLimit) {
+        RtTriangle tri;
+        tri.a = a;
+        tri.ab = ab;
+        tri.ac = ac;
+        tri.uvA = packUnorm2x16(gTexCoord[0]);
+        tri.uvB = packUnorm2x16(gTexCoord[1]);
+        tri.uvC = packUnorm2x16(gTexCoord[2]);
+        vec4 tint = (gColor[0] + gColor[1] + gColor[2]) / 3.0;
+        vec2 levels = (gCasterLight[0] + gCasterLight[1] + gCasterLight[2]) / 3.0;
+        bool actor = isActorStage();
+        tri.flags = uint(actor) | (uint(abs(gCaster[0] - 2.0) < 0.1) << 1u);
+        tri.actorAlpha = 0u;
+        if (actor) {
+            // Entity skins use the draw's own texture. Cache a barycentric alpha
+            // footprint while that texture is bound, including during animation.
+            vec4 texel = textureLod(gtexture, (gTexCoord[0] + gTexCoord[1] + gTexCoord[2]) / 3.0, 0.0);
+            tint.rgb *= texel.rgb;
+            for (int y = 0; y < 4; ++y) {
+                for (int x = 0; x < 4; ++x) {
+                    vec2 bary = (vec2(x, y) + 0.5) * 0.25;
+                    vec2 uv = gTexCoord[0] + bary.x * (gTexCoord[1] - gTexCoord[0])
+                        + bary.y * (gTexCoord[2] - gTexCoord[0]);
+                    if (textureLod(gtexture, uv, 0.0).a > 0.1)
+                        tri.actorAlpha |= 1u << uint(x + 4 * y);
+                }
+            }
+        }
+        tri.tint = packUnorm4x8(tint);
+        tri.lighting = packUnorm4x8(vec4(levels, gRtEmission[0] / 15.0, 0.0));
+        rtTriangles[id] = tri;
+    }
+    if (id >= rtTriangleLimit) {
+        // Preserve a conservative indication for every ray when capture fills.
+        atomicOr(rtOverflow, 2u);
+    }
+}

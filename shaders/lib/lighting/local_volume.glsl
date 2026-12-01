@@ -7,6 +7,7 @@
 #define SIMPLE_CONVENTIONAL_LPV_GLSL
 #include "/settings.glsl"
 #include "/lib/uniforms.glsl"
+#include "/lib/rt/lights.glsl"
 
 #if ENABLE_COLOURED_LIGHTING == 1 || GI_QUALITY > 0
 uniform sampler2D colortex8;
@@ -51,8 +52,10 @@ ivec2 lpvAddress(ivec3 cell) {
 uint lpvVoxel(ivec3 cell) {
     if (!lpvInside(cell)) return 0u;
     int index = lpvIndex(cell);
-    int width = imageSize(colorimg5).x;
-    return imageLoad(colorimg5, ivec2(index % width, index / width)).r;
+    uint material = rtNativeCells[index];
+    if ((material >> 30u) == LPV_EMITTER)
+        material = (material & 0xff000000u) | (rtEmissionTints[index] & 0xffffffu);
+    return material;
 }
 
 // 后半段保存原生顶点的几何投票：0未知、1只有完整方块角点、2出现内部顶点。
@@ -126,33 +129,6 @@ float lpvSourceEnergy(float distance, float emission) {
         / (1.0 + (BLOCK_LIGHT_FALLOFF / 6.0) * (distance + 2.0) * (distance + 2.0));
 }
 
-// Shared current occupancy supplies independent source visibility. Advance all
-// tied axes so a corner-only contact cannot intermittently occlude a light.
-vec3 lpvVisibility(vec3 receiver, ivec3 source) {
-    vec3 endpoint = vec3(source) + vec3(0.5, 0.72, 0.5);
-    vec3 delta = endpoint - receiver;
-    ivec3 cell = ivec3(floor(receiver));
-    ivec3 direction = ivec3(sign(delta));
-    vec3 inverse = 1.0 / max(abs(delta), vec3(0.00001));
-    vec3 boundary = vec3(cell) + step(vec3(0.0), delta);
-    vec3 next = abs(boundary - receiver) * inverse;
-    next = mix(vec3(1e20), next, notEqual(direction, ivec3(0)));
-    vec3 transfer = vec3(1.0);
-    for (int stepIndex = 0; stepIndex < 48; stepIndex++) {
-        if (all(equal(cell, source))) return transfer;
-        if (!lpvInside(cell)) return vec3(0.0);
-        uint voxel = lpvVoxel(cell);
-        if (lpvOpaque(voxel)) return vec3(0.0);
-        if (lpvKind(voxel) == LPV_GLASS) transfer *= lpvColour(voxel);
-        float crossing = min(next.x, min(next.y, next.z));
-        if (crossing > 1.0) return transfer;
-        bvec3 advance = lessThanEqual(next, vec3(crossing + 0.000001));
-        cell += direction * ivec3(advance);
-        next += inverse * vec3(advance);
-    }
-    return vec3(0.0);
-}
-
 // Blend candidate support over four cells in the receiving surface plane.
 // A third source leaving one cell fades into the neighbour's third source;
 // changing a discrete top-three list cannot instantly replace its colour.
@@ -202,13 +178,13 @@ vec3 lpvSurfaceDirect(vec3 receiver, vec3 normal, out float explained) {
 }
 
 vec3 lpvBlockLight(vec3 viewPosition, vec3 normalView, vec3 nativeRadiance) {
-    if (nativeRadiance.r <= 0.000001 || COLOURED_LIGHT_INTENSITY <= 0.0
+    if (COLOURED_LIGHT_INTENSITY <= 0.0
         || !lpvHeaderValid(texelFetch(colortex8, ivec2(0), 0))) return nativeRadiance;
     vec3 normal = normalize(mat3(gbufferModelViewInverse) * normalView);
     vec3 world = (gbufferModelViewInverse * vec4(viewPosition, 1.0)).xyz + cameraPosition;
     vec3 receiver = world + normal * 0.04 - vec3(lpvOrigin(cameraPosition));
     ivec3 cell = ivec3(floor(receiver));
-    if (!lpvInside(cell)) return nativeRadiance;
+    if (!lpvInside(cell) || rtTileCandidates[rtTileIndex(cell / 4)].x < 0) return nativeRadiance;
     float explained;
     vec3 direct = lpvSurfaceDirect(receiver, normal, explained);
     // Storage follows integer blocks, but coverage follows the interpolated

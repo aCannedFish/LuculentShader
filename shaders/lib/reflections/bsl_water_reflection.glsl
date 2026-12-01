@@ -5,7 +5,7 @@
 #ifndef LUCULENT_BSL_WATER_REFLECTION
 #define LUCULENT_BSL_WATER_REFLECTION
 
-vec4 traceBslWaterReflection(sampler2D scene, sampler2D depths, vec3 origin, vec3 normal,
+vec4 traceBslScreenOnly(sampler2D scene, sampler2D depths, vec3 origin, vec3 normal,
                            out vec3 receiverPosition) {
     receiverPosition = origin;
     vec3 reflectedDirection = normalize(reflect(normalize(origin), normalize(normal)));
@@ -57,11 +57,37 @@ vec4 traceBslWaterReflection(sampler2D scene, sampler2D depths, vec3 origin, vec
     return vec4(0.0);
 }
 
+#ifndef RT_STREAM_FORWARD
+#include "/lib/rt/radiance.glsl"
+
+// Resolve any missing screen coverage against the submitted world geometry.
+// The caller applies air scattering from the reflected surface to the water.
+vec4 traceBslWaterReflection(sampler2D scene, sampler2D depths, vec3 origin, vec3 normal,
+                             out vec3 receiver) {
+    vec4 screen = vec4(0.0);
+    receiver = origin;
+#if RT_VIEW != 2
+    screen = traceBslScreenOnly(scene, depths, origin, normal, receiver);
+#endif
+    if (screen.a > 0.995) return screen;
+    vec3 ray = normalize(mat3(gbufferModelViewInverse) * reflect(normalize(origin), normalize(normal)));
+    vec3 start = (gbufferModelViewInverse * vec4(origin, 1.0)).xyz + fract(cameraPosition) + ray * 0.02;
+    RtHit hit;
+    if (rtFirstHit(start, ray, 72.0, hit) != RT_HIT) return screen;
+    vec3 pos = start + ray * hit.distance;
+    vec3 colour = rtOutgoing(hit, pos, rtSunlight(hit, pos, shadowtex0));
+    vec3 worldReceiver = (gbufferModelView * vec4(pos - fract(cameraPosition), 1.0)).xyz;
+    receiver = mix(worldReceiver, receiver, screen.a);
+    return vec4(mix(colour, screen.rgb, screen.a), 1.0);
+}
+
 // Callers that do not need the reflected air segment retain the original API.
 vec4 traceBslWaterReflection(sampler2D scene, sampler2D depths, vec3 origin, vec3 normal) {
     vec3 receiver;
     return traceBslWaterReflection(scene, depths, origin, normal, receiver);
 }
+
+#endif
 
 // Match BSL's skylight modulation before blending the SSR confidence.
 float bslWaterSkyWeight(float skyLevel) {

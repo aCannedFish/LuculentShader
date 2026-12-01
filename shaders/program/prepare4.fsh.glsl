@@ -10,6 +10,7 @@
  */
 #include "/lib/lighting/local_volume.glsl"
 
+#include "/lib/rt/trace.glsl"
 layout(location=0) out vec4 result;
 
 void main() {
@@ -27,6 +28,15 @@ void main() {
     ivec3 source = lpvCell(identity);
     if (lpvKind(lpvVoxel(source)) != LPV_EMITTER) return;
     vec3 receiver = vec3(lpvCell(index)) + vec3(0.5);
-    result = vec4(lpvVisibility(receiver, source), 1.0);
+    vec3 delta = vec3(source) + 0.5 - receiver;
+    float distance = length(delta);
+    if (distance >= lpvEmission(lpvVoxel(source))) return;
+    if (distance < 1.0) {
+        result = vec4(1.0);
+        return;
+    }
+    vec3 ray = delta / distance;
+    float sourceRadius = 0.5 / max(abs(ray.x), max(abs(ray.y), abs(ray.z)));
+    result = vec4(rtVisibility(receiver - vec3(shape / 2), ray, distance - sourceRadius - 0.002), 1.0);
 #endif
 }

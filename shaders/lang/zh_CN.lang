@@ -144,7 +144,6 @@ option.GI_PROPAGATION_STEPS=每次反弹传播步数
 option.GI_WORK_PER_FRAME=每帧传播预算
 option.GI_STRENGTH=间接光强度
 option.GI_QUALITY=全局光照质量
-option.GI_MULTIBOUNCE=多次间接反弹
 option.GI_REFLECTANCE=反弹反照率
 
 option.AIR_SCATTER_STRENGTH=日光体积散射
@@ -163,13 +162,13 @@ option.MIN_AMBIENT_LIGHT.comment=无天光的矿洞也保留低亮度，已有�
 
 # ---- 画质预设 ----
 profile.LOW=Low（低）
-profile.LOW.comment=优先流畅，关闭水体折射、GI、彩色光和视差；保留水波、水面倒影、基础阴影与材质高光。
+profile.LOW.comment=开启世界空间彩光、一次漫反射反弹和倒影，降低云雾与阴影采样。
 profile.MID=Mid（中）
-profile.MID.comment=均衡档，开启水体折射、单次GI、32格彩色光范围和基础视差；体积效果使用较低采样。
+profile.MID.comment=开启世界空间光照与基础视差。
 profile.HIGH=High（高）
-profile.HIGH.comment=画质优先，开启多次GI、48格彩色光范围、更高视差、柔和阴影和云倒影；以约30FPS为目标。
+profile.HIGH.comment=每个更新探针发射 24 条射线，提高阴影和云倒影质量。
 profile.ULTRA=Ultra（极高）
-profile.ULTRA.comment=提高GI精度、64格彩色光范围、视差、阴影和体积采样；以约30FPS为目标，实际取决于场景与显卡。
+profile.ULTRA.comment=每个更新探针发射 32 条射线，提高阴影和体积采样。
 option.shadowMapResolution = 阴影分辨率
 option.shadowDistance = 阴影距离
 option.WATER_REFLECTION_CLOUDS = 倒影体积云
@@ -229,16 +228,11 @@ option.POM_DISTANCE=视差距离
 option.MATERIAL_GLOSS_ROUGHNESS=最低粗糙度
 option.MATERIAL_ANISOTROPY=各向异性强度
 
-option.COLOURED_VOLUME_SIZE=局部光照范围
-option.COLOURED_LIGHT_STEPS=光照传播步数
 option.COLOURED_LIGHT_INTENSITY=彩色光混合
 option.GI_QUALITY.comment=控制间接光的每帧传播预算与精度；提高后收敛更快，开销增加。
-option.GI_MULTIBOUNCE.comment=允许间接光在表面继续反射；关闭后仅保留一次表面反射。
 option.GI_STRENGTH.comment=只调整间接光亮度；0隐藏GI，但不停止体素更新。
 option.GI_REFLECTANCE.comment=后续反弹的能量保留比例，与材质颜色共同限制能量。
 option.ENABLE_COLOURED_LIGHTING.comment=启用附近光源的彩色直射；关闭后保留普通方块照明。GI开启时仍运行共享体素计算。
-option.COLOURED_VOLUME_SIZE.comment=彩色光与GI共享的水平体积边长，垂直范围为一半。
-option.COLOURED_LIGHT_STEPS.comment=彩色光与间接光使用的每帧传播次数；增加后收敛更快，开销也增加。
 option.WATER_WAVE_STRENGTH = 水波强度
 option.WATER_WAVE_STRENGTH.comment = 调整波高和水面细波的明暗对比。
 
@@ -361,8 +355,6 @@ value.WATER_REFLECTION_MOTION_BLUR.0=关闭
 value.WATER_REFLECTION_MOTION_BLUR.1=开启
 value.ENABLE_LIGHTNING.0=关闭
 value.ENABLE_LIGHTNING.1=开启
-value.GI_MULTIBOUNCE.0=关闭
-value.GI_MULTIBOUNCE.1=开启
 value.ENABLE_SHADOWS.0=关闭
 value.ENABLE_SHADOWS.1=开启
 value.ENABLE_REALISTIC_RAIN.0=关闭
@@ -380,3 +372,11 @@ value.ENABLE_RAIN_PUDDLES.1=开启
 value.TONEMAP_MODE.0=关闭（截断）
 value.TONEMAP_MODE.1=ACES
 value.TONEMAP_MODE.2=Reinhard
+
+option.RT_VIEW=世界光追检查
+option.RT_VIEW.comment=显示原生几何首次命中，或单独检查世界空间倒影。
+value.RT_VIEW.0=正常画面
+value.RT_VIEW.1=世界首次命中
+value.RT_VIEW.2=仅世界倒影
+
+option.RT_OPTICS_STRIDE=倒影采样间距

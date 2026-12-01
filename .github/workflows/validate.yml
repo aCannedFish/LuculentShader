@@ -14,34 +14,24 @@ jobs:
         preset: [LOW, MID, HIGH, ULTRA]
         colored: [0, 1]
         gi: [1]
-        loader: [optifine, iris]
+        loader: [iris]
         post_lens: [0]
         taa: [1]
         include:
           - preset: LOW
             colored: 0
             gi: 0
-            loader: optifine
-            taa: 0
-            ao: 0
-          - preset: LOW
-            colored: 0
-            gi: 0
             loader: iris
             taa: 0
             ao: 0
-          - preset: ULTRA
-            colored: 1
-            gi: 1
-            loader: optifine
-            post_lens: 1
-            taa: 1
+            rt_view: 1
           - preset: ULTRA
             colored: 1
             gi: 1
             loader: iris
             post_lens: 1
             taa: 1
+            rt_view: 2
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -51,6 +41,7 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y glslang-tools
       - name: Compile native source
         env:
+          RT_VIEW: ${{ matrix.rt_view || 0 }}
           PRESET: ${{ matrix.preset }}
           COLORED: ${{ matrix.colored }}
           GI: ${{ matrix.gi }}
@@ -69,9 +60,11 @@ jobs:
 
           root = Path('shaders').resolve()
           properties = (root / 'shaders.properties').read_text(encoding='utf-8')
+          assert not re.search(r'^#(?:if|elif)\s*(?:==|>=|<=)', properties, re.M), 'Incomplete shader property condition'
           profile = re.search(r'^profile\.' + os.environ['PRESET'] + r'\s*=([^\n]+)', properties, re.M)[1]
           options = dict(item.split('=', 1) for item in profile.split())
           options['ENABLE_COLOURED_LIGHTING'] = os.environ['COLORED']
+          options['RT_VIEW'] = os.environ.get('RT_VIEW', '0')
           options['ENABLE_TAA'] = os.environ['TAA']
           if os.environ['AO']:
               options['SSAO_QUALITY'] = os.environ['AO']
@@ -99,7 +92,7 @@ jobs:
           stages = []
           for directory in (root, root / 'world-1', root / 'world1'):
               stages.extend(p for p in directory.iterdir() if p.suffix in {'.vsh', '.fsh', '.csh', '.gsh'})
-          assert len(stages) == 282, 'Unexpected entry-point set'
+          assert len(stages) == 258, 'Unexpected entry-point set'
           formats = 'R8 R16 R16F R32F RG8 RG16 RG16F RG32F RGB8 RGB16 RGB16F RGB32F RGBA8 RGBA16 RGBA16F RGBA32F R11F_G11F_B10F'.split()
           suffixes = {'.vsh': 'vert', '.fsh': 'frag', '.csh': 'comp', '.gsh': 'geom'}
           with tempfile.TemporaryDirectory() as temporary:

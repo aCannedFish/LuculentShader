@@ -32,3 +32,13 @@ NASA SVS 说明未另行标注的内容属于公共领域，可下载、使用�
 - [Narkowicz 的 ACES 曲线拟合](https://knarkowicz.wordpress.com/2016/01/06/aces-filmic-tone-mapping-curve/)：保留其简化拟合系数，仅映射亮度并加入本项目的色域约束。原作者允许按 CC0 或 MIT 使用该拟合。
 
 上述项目和资料维持各自的著作权与许可。本项目未将 Minecraft、OptiFine 或用户存档纳入源代码及发布包。
+
+## 世界光追
+
+Luculent RT 的实现依据以下公开资料独立编写。
+
+- [Iris 发光属性](https://shaders.properties/current/reference/attributes/at_midblock/) 与 [SSBO 接口](https://shaders.properties/current/reference/buffers/ssbo/)。
+- [Amanatides 与 Woo，A Fast Voxel Traversal Algorithm for Ray Tracing](https://www.eecs.yorku.ca/~amana/research/grid.pdf)，用于网格遍历。
+- [Majercik 等，Dynamic Diffuse Global Illumination with Ray-Traced Irradiance Fields](https://jcgt.org/published/0008/02/01/paper.pdf)，用于方向探针与遮挡距离插值。
+- [Unreal Engine Lumen](https://dev.epicgames.com/documentation/en-us/unreal-engine/lumen-technical-details-in-unreal-engine) 与 [Godot SDFGI](https://docs.godotengine.org/en/stable/tutorials/3d/global_illumination/using_sdfgi.html)，用于比较世界场景表示、更新范围与屏幕追踪。
+- [voxel-base](https://github.com/gri573/voxel-base)、[Rethinking Voxels](https://github.com/gri573/rethinking-voxels) 与 [Photon](https://github.com/sixthsurge/photon)，用于比较 Minecraft 原生几何捕获、射线可见性和体素彩光传播。

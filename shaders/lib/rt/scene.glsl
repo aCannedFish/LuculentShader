@@ -1,0 +1,48 @@
+#ifndef LUCULENT_RT_SCENE
+#define LUCULENT_RT_SCENE
+// All positions are relative to floor(cameraPosition). Each bin spans two blocks.
+// Indices start at one so zeroed heads always represent empty bins.
+const ivec3 rtExtent = ivec3(64, 32, 64);
+const ivec3 rtGrid = rtExtent / 2;
+const int rtBinCount = 16384;
+const uint rtTriangleLimit = 98304u;
+const uint rtLinkLimit = 393216u;
+
+struct RtTriangle {
+    vec3 a;
+    uint uvA;
+    vec3 ab;
+    uint uvB;
+    vec3 ac;
+    uint uvC;
+    uint tint;
+    uint lighting;
+    uint flags;
+    uint actorAlpha;
+};
+
+layout(std430, binding = 0) buffer RtScene {
+    uint rtTriangleCount;
+    uint rtLinkCount;
+    uint rtFrame;
+    uint rtOverflow;
+    uint rtMacro[256];
+    uint rtHeads[rtBinCount];
+    uint rtIncomplete[rtBinCount];
+    uvec2 rtLinks[393216];
+    // Runtime-sized records keep driver reflection independent of triangle capacity.
+    RtTriangle rtTriangles[];
+};
+
+int rtBinIndex(ivec3 bin) {
+    return bin.x + rtGrid.x * (bin.y + rtGrid.y * bin.z);
+}
+
+ivec3 rtBin(vec3 position) {
+    return ivec3(floor((position + vec3(rtExtent) * 0.5) * 0.5));
+}
+
+bool rtInGrid(ivec3 cell) {
+    return all(greaterThanEqual(cell, ivec3(0))) && all(lessThan(cell, rtGrid));
+}
+#endif

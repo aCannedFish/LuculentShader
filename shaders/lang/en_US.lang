@@ -149,7 +149,6 @@ option.GI_PROPAGATION_STEPS=Propagation Steps Per Bounce
 option.GI_WORK_PER_FRAME=Propagation Budget Per Frame
 option.GI_STRENGTH=Indirect Light Strength
 option.GI_QUALITY=GI Quality
-option.GI_MULTIBOUNCE=Multiple GI Bounces
 option.GI_REFLECTANCE=Bounce Reflectance
 
 option.AIR_SCATTER_STRENGTH=Sunlight Volumetrics
@@ -168,13 +167,13 @@ option.MIN_AMBIENT_LIGHT.comment=Preserves low visibility in caves without skyli
 
 # ---- Quality presets ----
 profile.LOW=Low
-profile.LOW.comment=Favors responsiveness. Disables water refraction, GI, colored lighting and parallax; retains waves, water reflections, basic shadows and material highlights.
+profile.LOW.comment=Native RGB lights, one diffuse bounce and world reflections with the lowest atmosphere and shadow budgets.
 profile.MID=Mid
-profile.MID.comment=Balanced. Enables water refraction, single-bounce GI, a 32-block colored-light volume and basic parallax, with reduced volume sampling.
+profile.MID.comment=Native RGB lights and one diffuse bounce with basic parallax.
 profile.HIGH=High
-profile.HIGH.comment=Favors quality with multibounce GI, a 48-block colored-light volume, higher parallax, soft shadows and reflected clouds. Targets about 30 FPS.
+profile.HIGH.comment=24 rays per updated probe, soft shadows and reflected clouds.
 profile.ULTRA=Ultra
-profile.ULTRA.comment=Higher GI precision, a 64-block colored-light volume, parallax, shadows and volume sampling. Targets about 30 FPS, depending on scene and GPU.
+profile.ULTRA.comment=32 rays per updated probe and higher shadow and volume quality.
 option.shadowMapResolution = Shadow Resolution
 option.shadowDistance = Shadow Distance
 option.WATER_REFLECTION_CLOUDS = Reflected Clouds
@@ -234,16 +233,11 @@ option.POM_DISTANCE=Parallax Distance
 option.MATERIAL_GLOSS_ROUGHNESS=Minimum Roughness
 option.MATERIAL_ANISOTROPY=Anisotropy Strength
 
-option.COLOURED_VOLUME_SIZE=Local Lighting Range
-option.COLOURED_LIGHT_STEPS=Light Propagation Steps
 option.COLOURED_LIGHT_INTENSITY=Colored Light Blend
 option.GI_QUALITY.comment=Controls the per-frame budget and precision of indirect transport. Higher quality converges faster at greater cost.
-option.GI_MULTIBOUNCE.comment=Reflect indirect light again at surfaces. Disable for a single surface bounce.
 option.GI_STRENGTH.comment=Scales indirect light only. Zero hides GI while keeping transport active.
 option.GI_REFLECTANCE.comment=Energy retained by later surface reflections, multiplied by material albedo.
 option.ENABLE_COLOURED_LIGHTING.comment=Enable direct light colors. Ordinary block lighting remains when disabled; GI retains shared voxel work.
-option.COLOURED_VOLUME_SIZE.comment=Horizontal extent shared by colored lighting and GI. Vertical extent is half this value.
-option.COLOURED_LIGHT_STEPS.comment=Propagation passes per frame shared by colored lighting and indirect transport. More passes converge faster at higher cost.
 option.WATER_WAVE_STRENGTH = Wave strength
 option.WATER_WAVE_STRENGTH.comment = Controls moving wave height and visible ripple contrast.
 
@@ -367,8 +361,6 @@ value.WATER_REFLECTION_MOTION_BLUR.0=Off
 value.WATER_REFLECTION_MOTION_BLUR.1=On
 value.ENABLE_LIGHTNING.0=Off
 value.ENABLE_LIGHTNING.1=On
-value.GI_MULTIBOUNCE.0=Off
-value.GI_MULTIBOUNCE.1=On
 value.ENABLE_SHADOWS.0=Off
 value.ENABLE_SHADOWS.1=On
 value.ENABLE_REALISTIC_RAIN.0=Off
@@ -386,3 +378,11 @@ value.ENABLE_RAIN_PUDDLES.1=On
 value.TONEMAP_MODE.0=Off (Clipping)
 value.TONEMAP_MODE.1=ACES
 value.TONEMAP_MODE.2=Reinhard
+
+option.RT_VIEW=World ray inspection
+option.RT_VIEW.comment=Inspect native geometry or isolate world-space reflections.
+value.RT_VIEW.0=Normal
+value.RT_VIEW.1=First world hit
+value.RT_VIEW.2=World reflections only
+
+option.RT_OPTICS_STRIDE=Water reflection sample spacing

@@ -28,6 +28,7 @@ void main() {
     fullOut0 = vec4(0.0);
     vec4 surface = waterSurfaceAtPixel(colortex9, pixel);
     if (surface.a <= 0.001 || WATER_REFLECTION_STRENGTH <= 0.0) return;
+    if (any(notEqual(rtWaterAnchor(colortex9, pixel), pixel))) return;
     vec2 uv = gl_FragCoord.xy / vec2(viewWidth, viewHeight);
     vec3 position = waterSurfacePosition(uv, surface.a);
     vec3 mirrorNormal = waterMirrorNormal(position);

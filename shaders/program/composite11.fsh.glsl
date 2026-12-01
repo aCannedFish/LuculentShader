@@ -4,6 +4,7 @@
 #include "/lib/water/pipeline.glsl"
 #include "/lib/atmosphere/chunk_boundary.glsl"
 
+layout(rgba32ui) uniform readonly uimage2D rtStreamImage;
 void main() {
     vec2 screenCoord = gl_FragCoord.xy / vec2(viewWidth, viewHeight);
     float depth = texture(depthtex0, screenCoord).r;
@@ -15,6 +16,9 @@ void main() {
     }
     vec4 scene = texture(colortex0, screenCoord);
     vec3 color = scene.rgb;
+    uvec4 stream = imageLoad(rtStreamImage, ivec2(gl_FragCoord.xy));
+    vec3 streamDelta = stream.y == 0u ? vec3(0.0)
+        : vec3(unpackHalf2x16(stream.x), unpackHalf2x16(stream.z).x);
     float backgroundTransmission = rainStrength > 0.001 ? clamp(scene.a, 0.0, 1.0) : 1.0;
     float sceneDistance = depth < 0.999999 ? length(screenToView(screenCoord, depth)) : CLOUD_DISTANCE;
     vec4 waterSurface = waterSurfaceAtPixel(colortex9, ivec2(gl_FragCoord.xy));
@@ -35,6 +39,7 @@ void main() {
                                                waterDepth, transparentLayer.a);
         color = applyWaterReflection(color, screenCoord, normalVariance);
         if (inFront) {
+            transparentLayer.rgb += streamDelta * transparentLayer.a;
             color = applyTransparentLayer(color, transparentLayer);
         }
 #if DEBUG_VIEW != 0

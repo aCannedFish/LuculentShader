@@ -6,6 +6,10 @@
 #include "/lib/transparent_pbr.glsl"
 #include "/lib/water_glass.glsl"
 
+#if RT_OPTICS_STRIDE == 2
+#include "/lib/rt/transmission.glsl"
+#endif
+
 // Save one shaded receiver per water pixel. The composition pass integrates
 // their coverage before applying this pixel's Fresnel, fog and weather.
 void main() {
@@ -23,6 +27,15 @@ void main() {
     }
     vec3 position = waterSurfacePosition(uv, surface.a);
     vec3 normal = waterInterfaceNormal(position, viewToAbsoluteWorld(position), surface.b);
+#if RT_OPTICS_STRIDE == 2
+    ivec2 anchor = rtWaterAnchor(colortex9, pixel);
+    if (any(notEqual(anchor, pixel))) {
+        // Tag skipped pixels for reconstruction before normal Fresnel mixing.
+        fullOut0 = vec4(0.0, 0.0, 0.0, -1.0);
+        return;
+    }
+    fullOut0 = vec4(rtWaterBed(uv, position, normal, texelFetch(colortex7, pixel, 0).rgb), 0.0);
+#else
     float lod = distantWaterBlend(position);
     ivec2 last = textureSize(colortex9, 0) - 1;
     ivec2 anchor = distantWaterAnchor(pixel / distantWaterStride, last);
@@ -42,4 +55,5 @@ void main() {
         colour = mix(colour, distantWaterBed(uv, position, normal, scattering.rgb), lod);
     }
     fullOut0 = vec4(colour, tag);
+#endif
 }

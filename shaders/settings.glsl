@@ -9,9 +9,8 @@
 #endif
 
 // Local diffuse transport runs independently of the direct coloured-light switch.
-// Quality controls propagation work per frame; reflectance controls later bounces.
-#define GI_QUALITY 2 // [0 1 2 3]
-#define GI_MULTIBOUNCE 1 // [0 1]
+// Quality selects rays per probe update. Reflectance scales the first diffuse bounce.
+#define GI_QUALITY 1 // [0 1 2 3]
 
 // Parenthesized expressions keep this fixed compile-time marker out of the loader option scanner.
 #ifndef SIMPLE_DIMENSION
@@ -27,10 +26,10 @@
 // Atmosphere controls. Zero strength removes the corresponding GPU contribution.
 #define GROUND_FOG_STRENGTH 0.5 // [0.0 0.25 0.5 0.75 1.0]
 #define GROUND_FOG_HEIGHT 8.0 // [4.0 8.0 12.0 20.0]
-#define ATMOSPHERE_STEPS 10 // [6 10 16]
+#define ATMOSPHERE_STEPS 6 // [6 10 16]
 #define AURORA_STRENGTH 0.0 // [0.0 0.4 0.8 1.2 1.6]
 #define AURORA_SPEED 1 // [0 1 2 3]
-#define AURORA_STEPS 12 // [8 12 16]
+#define AURORA_STEPS 8 // [8 12 16]
 #define TWILIGHT_STRENGTH 0.7 // [0.0 0.35 0.7 1.05 1.4]
 #define NETHER_ATMOSPHERE 0.65 // [0.0 0.35 0.65 1.0]
 #define END_ATMOSPHERE 0.65 // [0.0 0.35 0.65 1.0]
@@ -54,8 +53,8 @@ const float drynessHalflife = 160.0;
 #define MATERIAL_REFLECTION_STEPS 32 // [16 24 32 48]
 #define MATERIAL_GLOSS_ROUGHNESS 0.35 // [0.35 0.45 0.55 0.65]
 #define MATERIAL_ANISOTROPY 0.6 // [0.0 0.3 0.6 0.8]
-#define POM_QUALITY 2 // [0 1 2 3]
-#define POM_DISTANCE 48.0 // [16.0 32.0 48.0 64.0]
+#define POM_QUALITY 0 // [0 1 2 3]
+#define POM_DISTANCE 16.0 // [16.0 32.0 48.0 64.0]
 #define ORE_GLOW_STRENGTH 0.8 // [0.0 0.4 0.8 1.2 1.6]
 
 /* ============================================================================
@@ -64,12 +63,12 @@ const float drynessHalflife = 160.0;
 
 // 阴影贴图分辨率（正方形边长，单位像素）。由画质预设选择，也可在阴影页单独调整。
 // 越大阴影边缘越清晰，代价是显存占用和采样带宽线性增长。
-const int shadowMapResolution = 2048; // [1024 2048 3072 4096]
+const int shadowMapResolution = 1024; // [1024 2048 3072 4096]
 
 // 阴影的可见距离（单位：方块）。超出这个距离的物体不投射也不接收阴影。
 // 阴影贴图是一张正交投影图，覆盖范围越大，同样分辨率下每个像素代表的
 // 实际面积就越大，阴影就越糊 —— 这是分辨率与距离之间的直接权衡。
-const float shadowDistance = 96.0; // [64.0 96.0 128.0 160.0]
+const float shadowDistance = 64.0; // [64.0 96.0 128.0 160.0]
 
 // 让硬件做阴影贴图的深度比较过滤。
 // 使用手动深度比较、遮挡搜索和接收面斜率补偿。
@@ -173,7 +172,7 @@ const vec4 colortex9ClearColor = vec4(0.0, 0.0, 0.0, 0.0);
 // 方向光阴影质量。0 = 单点硬阴影；1 = 5 点遮挡搜索 + 8 点过滤，
 // 2 = 9 点搜索 + 12 点过滤。无遮挡时提前结束，半影随遮挡距离增大。
 #ifndef SHADOW_SOFTNESS
-#define SHADOW_SOFTNESS 1 // [0 1 2]
+#define SHADOW_SOFTNESS 0 // [0 1 2]
 #endif
 
 // 阴影贴图的畸变强度。OptiFine 的阴影贴图是正交投影，覆盖整个 shadowDistance
@@ -335,7 +334,7 @@ const vec4 colortex9ClearColor = vec4(0.0, 0.0, 0.0, 0.0);
 
 // 天空积分仅在低分辨率查找表运行；体积云质量改变视线和光照采样预算。
 #ifndef SKY_SAMPLES
-#define SKY_SAMPLES 24 // [16 24 32]
+#define SKY_SAMPLES 16 // [16 24 32]
 #endif
 #ifndef SKY_HAZE
 #define SKY_HAZE 1.0 // [0.5 1.0 1.5 2.0 3.0]
@@ -348,7 +347,7 @@ const vec4 colortex9ClearColor = vec4(0.0, 0.0, 0.0, 0.0);
 #define CELESTIAL_SIZE 0.5 // [0.5 0.75 1.0 1.25 1.5 2.0]
 #endif
 #ifndef CLOUD_QUALITY
-#define CLOUD_QUALITY 1 // [0 1 2]
+#define CLOUD_QUALITY 0 // [0 1 2]
 #endif
 #ifndef CLOUD_COVERAGE
 #define CLOUD_COVERAGE 0.45 // [0.0 0.35 0.45 0.50 0.58 0.70 0.85 1.0]
@@ -388,12 +387,12 @@ const vec4 colortex9ClearColor = vec4(0.0, 0.0, 0.0, 0.0);
 
 // 体积场内部视口：0 四分之一，1 二分之一；场景本体仍按原分辨率渲染。
 #ifndef VOLUMETRIC_RESOLUTION
-#define VOLUMETRIC_RESOLUTION 1 // [0 1]
+#define VOLUMETRIC_RESOLUTION 0 // [0 1]
 #endif
 
 // 日光散射的固定距离区间数；减少区间节省阴影查询，低角度细光束会更粗。
 #ifndef AIR_SCATTER_STEPS
-#define AIR_SCATTER_STEPS 32 // [16 24 32 48]
+#define AIR_SCATTER_STEPS 16 // [16 24 32 48]
 #endif
 
 // 近地面日光散射与丁达尔光束，0 关闭；低太阳高度与空间介质密度共同调节。
@@ -421,7 +420,7 @@ const vec4 colortex9ClearColor = vec4(0.0, 0.0, 0.0, 0.0);
 #define WATER_ROUGHNESS 0.25 // [0.04 0.08 0.12 0.18 0.25 0.35]
 #endif
 #ifndef WATER_REFLECTION_MOTION_BLUR
-#define WATER_REFLECTION_MOTION_BLUR 1 // [0 1]
+#define WATER_REFLECTION_MOTION_BLUR 0 // [0 1]
 #endif
 
 #ifndef WATER_REFLECTION_STRENGTH
@@ -429,17 +428,17 @@ const vec4 colortex9ClearColor = vec4(0.0, 0.0, 0.0, 0.0);
 #endif
 // 倒影中的体积云：0 查 deferred 预建的云环境表，1 逐像素步进体积云（更细致、成本更高）。
 #ifndef WATER_REFLECTION_CLOUDS
-#define WATER_REFLECTION_CLOUDS 1 // [0 1]
+#define WATER_REFLECTION_CLOUDS 0 // [0 1]
 #endif
 // 屏幕空间倒影每条光线的最大步数；命中后另有 10 次二分细化，步数主要决定细小物体是否被跳过。
 #ifndef WATER_REFLECTION_STEPS
-#define WATER_REFLECTION_STEPS 32 // [16 24 32 48 64]
+#define WATER_REFLECTION_STEPS 16 // [16 24 32 48 64]
 #endif
 // 倒影光线沿阴影贴图步进的次数（另有 5 次二分细化），找出桥底、树冠下方、
 // 树影里的山坡等相机看不到的遮挡；遮挡点明显更近时取代屏幕命中。
 // 水面与材质倒影共用，0 关闭并退回天光衰减。
 #ifndef REFLECTION_OCCLUSION_STEPS
-#define REFLECTION_OCCLUSION_STEPS 10 // [0 6 10 16]
+#define REFLECTION_OCCLUSION_STEPS 6 // [0 6 10 16]
 #endif
 
 // 深水保留有限的近处辨识能力，不对远景解除光程衰减。
@@ -452,7 +451,7 @@ const vec4 colortex9ClearColor = vec4(0.0, 0.0, 0.0, 0.0);
 #endif
 // 水下光柱的固定积分步数；与水底焦散质量独立。
 #ifndef WATER_SHAFT_STEPS
-#define WATER_SHAFT_STEPS 12 // [4 8 12 16 24]
+#define WATER_SHAFT_STEPS 4 // [4 8 12 16 24]
 #endif
 
 // 半分辨率水下日光散射强度，0 关闭积分；默认使用八步。
@@ -629,12 +628,13 @@ const vec4 colortex9ClearColor = vec4(0.0, 0.0, 0.0, 0.0);
 // 4 = 深度缓冲（越远越白）
 // 5 = 泛光缓冲
 // 6 = 视图空间坐标
+#define RT_OPTICS_STRIDE 2 // [1 2]
+#define RT_VIEW 0 // [0 1 2]
 #ifndef DEBUG_VIEW
 #define DEBUG_VIEW 0 // [0 1 2 3 4 5 6]
 #endif
 
-#define COLOURED_VOLUME_SIZE 96 // [32 48 64 96]
-#define COLOURED_LIGHT_STEPS 2 // [1 2 3 4]
+#define COLOURED_VOLUME_SIZE 64
 #define COLOURED_LIGHT_INTENSITY 1.0 // [0.0 0.5 0.75 1.0]
 #if ENABLE_COLOURED_LIGHTING == 1 || GI_QUALITY > 0
 /*

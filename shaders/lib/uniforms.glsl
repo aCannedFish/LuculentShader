@@ -35,6 +35,7 @@ uniform int renderStage;
  *    在太阳眼中的位置，进而算出阴影贴图上的采样坐标。
  * ==========================================================================*/
 
+uniform sampler2D shadowtex0;
 uniform mat4 shadowModelView;
 uniform mat4 shadowModelViewInverse;
 uniform mat4 shadowProjection;

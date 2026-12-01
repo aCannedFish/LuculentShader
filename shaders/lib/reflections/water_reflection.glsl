@@ -591,11 +591,19 @@ vec3 applyWaterReflection(vec3 color, vec2 uv, float normalVariance) {
 
     vec3 opticalNormal = waterInterfaceNormal(position, originWorld, surface.b);
     vec4 bed = texelFetch(colortex7, ivec2(gl_FragCoord.xy), 0);
+#if RT_OPTICS_STRIDE == 2
+    vec3 transmitted = bed.rgb;
+    if (bed.a < 0.0) {
+        ivec2 anchor = rtWaterAnchor(colortex9, ivec2(gl_FragCoord.xy));
+        transmitted = texelFetch(colortex7, anchor, 0).rgb;
+    }
+#else
     float lod = distantWaterBlend(position);
     vec3 farBed = vec3(0.0);
     if (lod > 0.0 && !readDistantBed(position, farBed)) lod = 0.0;
     vec3 transmitted = farBed;
     if (lod < 1.0) transmitted = mix(waterResolveBed(uv, position, opticalNormal, bed), farBed, lod);
+    #endif
     vec3 reflected = vec3(0.0);
     float roughness = sqrt(sqrt(pow4(WATER_ROUGHNESS) + min(2.0 * normalVariance, 0.035)));
     float coherence = 1.0 / (1.0 + roughness);
@@ -608,7 +616,7 @@ vec3 applyWaterReflection(vec3 color, vec2 uv, float normalVariance) {
 #ifdef LUCULENT_WATER_COMPOSITION
         reflected = bslWaterReflectionBlur(uv, position);
 #else
-        reflected = texelFetch(colortex15, ivec2(gl_FragCoord.xy), 0).rgb;
+        reflected = rtReadMirror(colortex15, colortex9, ivec2(gl_FragCoord.xy));
 #endif
         reflected *= WATER_REFLECTION_BRIGHTNESS;
     }

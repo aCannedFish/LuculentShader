@@ -105,7 +105,9 @@ uniform sampler2D colortex15;
 // assigns only depthtex0/1. Keep this sampler off the default material unit.
 layout(binding=12) uniform sampler2D depthtex2;
 #include "/lib/water_face_cache.glsl"
+#define RT_STREAM_FORWARD
 #include "/lib/reflections/bsl_water_reflection.glsl"
+layout(rgba32ui) uniform writeonly uimage2D rtStreamImage;
 #include "/lib/reflections/bsl_water_surface.glsl"
 #include "/lib/water_interface_ray.glsl"
 #include "/lib/water_sheet.glsl"
@@ -165,7 +167,11 @@ vec4 waterStreamLayer(vec3 world, vec3 face, vec3 view, vec3 illumination, vec3 
     }
     vec3 reflected = isEyeInWater == 1 ? scatter : toLinearSpace(skyColor) * daylight;
     vec3 receiver;
-    vec4 screenReflection = traceBslWaterReflection(colortex6, depthtex2, vViewPos, mirrorNormal, receiver);
+    vec3 skyReflection = reflected;
+    vec4 screenReflection = vec4(0.0);
+#if RT_VIEW != 2
+    screenReflection = traceBslScreenOnly(colortex6, depthtex2, vViewPos, mirrorNormal, receiver);
+#endif
     if (screenReflection.a > 0.0 && isEyeInWater == 0) {
         vec3 segment = receiver - vViewPos;
         screenReflection.rgb = reflectionAirMedium(screenReflection.rgb, length(segment), segment, vViewPos);
@@ -176,6 +182,12 @@ vec4 waterStreamLayer(vec3 world, vec3 face, vec3 view, vec3 illumination, vec3 
     float fresnel = isEyeInWater == 1 ? waterDielectricFresnel(cosine, WATER_IOR)
         : bslWaterFresnel(dot(mirrorNormal, -incident));
     float sheen = totalReflection ? 1.0 : fresnel * WATER_REFLECTION_STRENGTH;
+    float missing = sheen * (1.0 - screenReflection.a) * (1.0 - getFogFactor(length(vViewPos)));
+    if (missing > 0.001) {
+        imageStore(rtStreamImage, pixel, uvec4(packUnorm2x16(encodeNormal(mirrorNormal)),
+            floatBitsToUint(-vViewPos.z), packHalf2x16(skyReflection.rg),
+            packHalf2x16(vec2(skyReflection.b, missing))));
+    }
     vec3 body = transmitted * (1.0 - absorption) + scatter * absorption;
     if (isEyeInWater == 0) body = bslWaterSurfaceColour(body);
     vec3 radiance = body * (1.0 - sheen) + reflected * sheen;

@@ -113,6 +113,8 @@ vec3 pbrLocalGloss(SurfaceMaterial m, vec3 normalView, vec3 tangentView, vec3 po
     vec3 view = normalize(mat3(gbufferModelViewInverse) * -position);
     vec3 world = viewToAbsoluteWorld(position) + normal * 0.04;
     vec3 receiver = world - vec3(lpvOrigin(cameraPosition));
+    ivec3 cellHere = ivec3(floor(receiver));
+    if (!lpvInside(cellHere) || rtTileCandidates[rtTileIndex(cellHere / 4)].x < 0) return vec3(0.0);
     vec3 axis = abs(normal);
     vec3 plane = axis.x >= axis.y && axis.x >= axis.z ? vec3(0.0, 1.0, 1.0)
         : axis.y >= axis.z ? vec3(1.0, 0.0, 1.0) : vec3(1.0, 1.0, 0.0);

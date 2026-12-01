@@ -197,12 +197,21 @@ int captureWaterEntityTriangle() {
 #endif
 }
 
+flat in float gRtEmission[];
+#include "/lib/rt/scene.glsl"
+#include "/lib/rt/capture.glsl"
+
 void main() {
     // Enchantment glint is a colour overlay on an existing actor surface.
     // Its SRC_COLOR/ONE blend must not replace opaque depth/material records.
     if ((isActorStage())
         && (shadowGlintTexture(gaux4) || shadowGlintTexture(colortex14))) return;
-    int entityTriangle = captureWaterEntityTriangle();
+    rtCaptureTriangle();
+    int entityTriangle = -1;
+#if RT_OPTICS_STRIDE == 2
+    if (isEyeInWater == 1)
+#endif
+        entityTriangle = captureWaterEntityTriangle();
     capturePlantWaterSurface();
     captureWaterTriangle();
     for (int i = 0; i < 3; ++i) {

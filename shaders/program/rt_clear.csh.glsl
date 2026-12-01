@@ -1,0 +1,30 @@
+#include "/settings.glsl"
+#include "/lib/uniforms.glsl"
+#include "/lib/rt/scene.glsl"
+#include "/lib/rt/lights.glsl"
+layout(local_size_x = 128) in;
+const ivec3 workGroups = ivec3(128, 1, 1);
+
+// Only heads and counters need resetting. Detached nodes and triangles are
+// unreachable until a new shadow draw publishes them in this frame.
+void main() {
+    int index = int(gl_GlobalInvocationID.x);
+    for (int cell = index; cell < 131072; cell += rtBinCount) {
+        rtNativeCells[cell] = 0u;
+        rtEmissionTints[cell] = 0u;
+    }
+    if (index < 2048) rtSceneHash[index] = 0u;
+    if (index < 256) rtMacro[index] = 0u;
+    rtHeads[index] = 0u;
+    rtIncomplete[index] = 0u;
+    if (index == 0) {
+        rtTriangleCount = 0u;
+        rtLinkCount = 0u;
+        rtOverflow = 0u;
+        rtNativePeak = 0u;
+        rtMaterialPeak = 0u;
+        rtLitVertices = 0u;
+        rtCaptureCount = 0u;
+        rtFrame = uint(frameCounter) + 1u;
+    }
+}
