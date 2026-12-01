@@ -106,6 +106,7 @@ uniform sampler2D colortex15;
 layout(binding=12) uniform sampler2D depthtex2;
 #include "/lib/water_face_cache.glsl"
 #include "/lib/reflections/bsl_water_reflection.glsl"
+#include "/lib/reflections/solid_gloss.glsl"
 #include "/lib/reflections/bsl_water_surface.glsl"
 #include "/lib/water_interface_ray.glsl"
 #include "/lib/water_sheet.glsl"
@@ -287,6 +288,21 @@ void main() {
         vec4 layer = transparentPbrLayer(pbr, normalView, tangent, vViewPos, view, lmCoord, shadow, albedo.a);
         color = layer.rgb;
         albedo.a = layer.a;
+#if ENABLE_MATERIAL_REFLECTIONS == 1
+        float roughness = sqrt(max(pbr.roughness, 0.0));
+        float amount = solidGlossAmount(roughness);
+        if (glass && amount > 0.0 && layer.a > 0.001) {
+            SurfaceMaterial material = pbrBrdfMaterial(pbr);
+            vec3 worldNormal = normalize(mat3(gbufferModelViewInverse) * normalView);
+            vec3 environment = materialAmbientEnvironment(worldNormal, lmCoord);
+            vec3 weight = materialSurfaceWeight(material, roughness, dot(normalView, view))
+                * MATERIAL_REFLECTION_STRENGTH * amount;
+            float confidence;
+            float fog = getFogFactor(length(vViewPos));
+            color += solidGlossCorrection(colortex6, depthtex2, vViewPos, normalView, roughness,
+                weight, environment, confidence) * (1.0 - fog) / layer.a;
+        }
+#endif
     }
 
     // 光学密度保存在 colortex7，低 alpha 不能让加载器丢掉水面几何数据。

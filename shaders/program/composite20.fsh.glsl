@@ -16,7 +16,7 @@ void main() {
     vec2 uv = vScreenUv;
     vec3 color = sampleChromaticScene(colortex0, uv);
 #if ENABLE_BLOOM == 1
-    color += textureLod(colortex3, bloomUv(uv), 0.0).rgb * BLOOM_STRENGTH;
+    color += postBloomSample(colortex3, uv * bloomSize(), postBloomRect(0)) * BLOOM_STRENGTH;
 #endif
     color += lensFlare(uv, texelFetch(colortex3, ivec2(0), 0).a);
 #if ENABLE_AUTO_EXPOSURE == 1

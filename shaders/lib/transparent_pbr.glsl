@@ -76,7 +76,7 @@ vec4 transparentPbrLayer(LabPbrMaterial pbr, inout vec3 normal, vec3 tangent, ve
         normal *= dot(normal, view) >= 0.0 ? 1.0 : -1.0;
         SurfaceMaterial m = pbrBrdfMaterial(pbr);
         vec3 world = normalize(mat3(gbufferModelViewInverse) * normal);
-        vec3 fresnel = materialEnvironmentWeight(m, dot(normal, view)) * MATERIAL_REFLECTION_STRENGTH;
+        vec3 fresnel = materialSurfaceWeight(m, sqrt(max(pbr.roughness, 0.0)), dot(normal, view)) * MATERIAL_REFLECTION_STRENGTH;
         vec3 reflection = materialAmbientEnvironment(world, lm) * fresnel;
         reflection += transparentDirectGloss(m, normal, position, tangent, view, lm, vec3(shadow))
                     * MATERIAL_REFLECTION_STRENGTH;

@@ -183,7 +183,8 @@ void main() {
     // 如果以后要给树叶、发光方块单独做处理，就在这里按 vEntityId 分类，
     // 改成写入 MAT_FOLIAGE 等其它值，后处理阶段就能识别出来。
     float material = MAT_SOLID;
-    vec3 normalWorld = normalize(mat3(gbufferModelViewInverse) * normalView);
+    // Wettable geometry is classified by its actual face, before micro-normal detail.
+    vec3 normalWorld = normalize(mat3(gbufferModelViewInverse) * vNormalView);
     bool foliage = vEntityId.x >= 199.5 && vEntityId.x <= 205.5;
     bool special = vEntityId.x >= 99.5 && vEntityId.x < 199.5;
     if (foliage) material = MAT_FOLIAGE;
@@ -219,6 +220,8 @@ void main() {
         occlusion, vViewPos, vTexCoord, reflectionSource);
     vec3 transmittedLight = foliageTransmittedLight(albedo.rgb, normalView, lmCoord, vShadowClipPos,
         vViewPos, vEntityId.x, occlusion);
+    // The material map modulates the native leaf shadow transmission.
+    if (pbr.subsurface > 0.0) transmittedLight *= 0.72 + pbr.subsurface;
     color += transmittedLight;
     reflectionSource += transmittedLight;
 
@@ -257,7 +260,9 @@ void main() {
     if (isOpaqueTerrainStage()) {
         fullOut4.a = sourceClass + receiverFace;
     }
-    fullOut2.a = pbr.metallic;
+    // C2 is signed floating point. Dielectrics store their absorption as a
+    // negative porosity; positive values retain the metallic channel.
+    fullOut2.a = pbr.metallic > 0.5 ? pbr.metallic : -pbr.porosity;
     fullOut3 = vec4(pbr.f0, sqrt(pbr.roughness));
 
 }

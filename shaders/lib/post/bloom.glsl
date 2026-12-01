@@ -10,11 +10,6 @@ vec2 bloomSize() {
 #endif
 }
 
-vec2 bloomUv(vec2 uv) {
-    vec2 size = bloomSize();
-    return clamp(uv * size, vec2(0.5), size - 0.5) / vec2(viewWidth, viewHeight);
-}
-
 vec3 extractBloom(vec3 color) {
     float brightness = luma(max(color, vec3(0.0)));
     float knee = max(BLOOM_THRESHOLD * 0.5, 0.001);
@@ -74,8 +69,17 @@ int postBloomLevel(vec2 pixel) {
 }
 
 vec3 postBloomSample(sampler2D source, vec2 pixel, vec4 rectangle) {
-    vec2 valid = clamp(pixel, rectangle.xy + 0.5, rectangle.xy + rectangle.zw - 0.5);
-    return textureLod(source, valid / vec2(viewWidth, viewHeight), 0.0).rgb;
+    // Integer fetches give every bloom attachment the same interpolation,
+    // including loaders that bind the scene buffers with nearest filtering.
+    ivec2 low = ivec2(rectangle.xy);
+    ivec2 high = low + ivec2(rectangle.zw) - 1;
+    vec2 coord = clamp(pixel - 0.5, vec2(low), vec2(high));
+    ivec2 base = ivec2(floor(coord));
+    ivec2 next = min(base + 1, high);
+    vec2 f = fract(coord);
+    vec3 a = mix(texelFetch(source, base, 0).rgb, texelFetch(source, ivec2(next.x, base.y), 0).rgb, f.x);
+    vec3 b = mix(texelFetch(source, ivec2(base.x, next.y), 0).rgb, texelFetch(source, next, 0).rgb, f.x);
+    return mix(a, b, f.y);
 }
 
 // 成对双线性采样覆盖 2×2 块；低频层完整覆盖其源足迹，避免跳过细小亮部。
@@ -99,21 +103,30 @@ vec3 postBloomDownsample(sampler2D source, vec2 pixel, int level) {
 #endif
 }
 
-// 归一化 13 点高斯核，利用相邻权重配对将读取次数降为七次。
+// Integrate every texel of a separable Gaussian. Radius changes its variance;
+// widely spaced taps would split a small bright source into distinct copies.
 vec3 postBloomFilter(sampler2D source, vec2 pixel, vec4 rectangle, vec2 axis) {
 #if ENABLE_BLOOM == 0
     return vec3(0.0);
 #else
-    float spacing = min(1.5 * BLOOM_RADIUS * min(viewWidth, viewHeight) / 1080.0, 2.0);
-    vec2 stepSize = axis * spacing;
-    vec3 sum = postBloomSample(source, pixel, rectangle) * 0.161003374;
-    sum += (postBloomSample(source, pixel + stepSize * 1.440286351, rectangle)
-        + postBloomSample(source, pixel - stepSize * 1.440286351, rectangle)) * 0.265537291;
-    sum += (postBloomSample(source, pixel + stepSize * 3.363547460, rectangle)
-        + postBloomSample(source, pixel - stepSize * 3.363547460, rectangle)) * 0.123133699;
-    sum += (postBloomSample(source, pixel + stepSize * 5.293177779, rectangle)
-        + postBloomSample(source, pixel - stepSize * 5.293177779, rectangle)) * 0.030827323;
-    return sum;
+    ivec2 centre = ivec2(pixel);
+    ivec2 low = ivec2(rectangle.xy);
+    ivec2 high = low + ivec2(rectangle.zw) - 1;
+    float sigma = clamp(BLOOM_RADIUS * min(viewWidth, viewHeight) / 720.0, 0.85, 3.1);
+    vec3 sum = texelFetch(source, centre, 0).rgb;
+    float total = 1.0;
+    float ratio = exp(-0.5 / (sigma * sigma));
+    float decay = ratio * ratio;
+    float weight = 1.0;
+    for (int tap = 1; tap <= 8; ++tap) {
+        weight *= ratio;
+        ratio *= decay;
+        ivec2 offset = ivec2(axis) * tap;
+        sum += weight * (texelFetch(source, clamp(centre + offset, low, high), 0).rgb
+            + texelFetch(source, clamp(centre - offset, low, high), 0).rgb);
+        total += 2.0 * weight;
+    }
+    return sum / total;
 #endif
 }
 
@@ -124,6 +137,10 @@ vec3 postBloomCombine(sampler2D base, sampler2D pyramid, vec2 uv) {
     const float weights[3] = float[3](0.30, 0.22, 0.13);
     for (int level = 1; level <= 3; ++level) {
         vec4 rectangle = postBloomRect(level);
+        if (any(greaterThan(rectangle.xy + rectangle.zw, bloomSize()))) {
+            wideGlow += nearGlow * weights[level - 1];
+            continue;
+        }
         wideGlow += postBloomSample(pyramid, rectangle.xy + uv * rectangle.zw, rectangle)
             * weights[level - 1];
     }

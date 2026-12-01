@@ -5,7 +5,7 @@
 #ifndef LUCULENT_BSL_WATER_REFLECTION
 #define LUCULENT_BSL_WATER_REFLECTION
 
-vec4 traceBslWaterReflection(sampler2D scene, sampler2D depths, vec3 origin, vec3 normal,
+vec4 traceBslScreenOnly(sampler2D scene, sampler2D depths, vec3 origin, vec3 normal,
                            out vec3 receiverPosition) {
     receiverPosition = origin;
     vec3 reflectedDirection = normalize(reflect(normalize(origin), normalize(normal)));
@@ -55,6 +55,10 @@ vec4 traceBslWaterReflection(sampler2D scene, sampler2D depths, vec3 origin, vec
         offset += stride;
     }
     return vec4(0.0);
+}
+
+vec4 traceBslWaterReflection(sampler2D scene, sampler2D depths, vec3 origin, vec3 normal, out vec3 receiver) {
+    return traceBslScreenOnly(scene, depths, origin, normal, receiver);
 }
 
 // Callers that do not need the reflected air segment retain the original API.

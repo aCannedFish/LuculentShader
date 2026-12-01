@@ -4,20 +4,26 @@ Luculent 是面向 Minecraft Java 的光影包。提供日月天空、体积云�
 
 方块采用漫反射或粗糙 Glossy 着色：金属和平滑表面保留宽高光、沿纹理方向的各向异性和附近光源照明。雨后积水采用薄水膜镜面反射，并按 Fresnel 保留下层材质；水面保留独立反射和折射。
 
+## 材质细节
+
+配套资源包为 `Luculent-Materials-Surface-01.zip`。在资源包菜单中启用，并放在旧版 Luculent Materials 上方。资源包包含 371 张原版方块纹理对应的 LabPBR 1.3 法线和材质贴图，颜色来自游戏。冰、浮冰和蓝冰使用不同的平滑度与微表面起伏。石材抛光、铜的氧化、木纹、羊毛与釉面的参数分别编写。
+
+平滑表面按 Fresnel 和粗糙度混合附近景物与环境光。哑光表面保留宽高光。雨天的孔隙度控制吸湿变暗和积水覆盖，薄叶的透光强度也可由资源包调整。
+
 ## 安装
 
-在 [Releases](https://github.com/aCannedFish/LuculentShader/releases/latest) 下载两个独立文件：
+稳定发行版可在 [Releases](https://github.com/aCannedFish/LuculentShader/releases/latest) 下载。本开发分支的光影与材质分别安装。
 
 | 文件 | 用途 | 安装位置 |
 | --- | --- | --- |
-| `Luculent-0.4.0.zip` | 光影包 | 当前实例的 `shaderpacks/` |
-| `Luculent-Materials-0.4.0.zip` | 可选 LabPBR 演示材质包 | 当前实例的 `resourcepacks/` |
+| `Luculent-0.4.0-surface.1.zip` | 光影包 | 当前实例的 `shaderpacks/` |
+| `Luculent-Materials-Surface-01.zip` | 可选 LabPBR 演示材质包 | 当前实例的 `resourcepacks/` |
 
 在 Iris 或 OptiFine 的光影菜单中选择 Luculent。OptiFine 需要启用法线贴图和镜面贴图。使用启动器的版本隔离功能时，应安装到对应版本的游戏目录。材质包在资源包菜单中独立启用，主要补充金属、平滑方块、染色块和矿物的材质参数，沿用游戏提供的原版颜色纹理。
 
 Shader 读取 LabPBR 1.3 的粗糙度、金属、法线、视差和自发光数据，也可以搭配其他符合该标准的资源包。缺少材质数据时保留普通表面着色。半透明、镂空、楼梯和半砖使用游戏提交的几何与 alpha。
 
-升级前备份个人设置。旧光影选项可复制为新文件同名的 `.txt`，例如 `Luculent-0.4.0.zip.txt`；已有选项会覆盖新的默认值。0.2.x 使用的旧配套光照 Mod 应移除。
+升级前备份个人设置。旧光影选项可复制为新文件同名的 `.txt`，例如 `Luculent-0.4.0-surface.1.zip.txt`；已有选项会覆盖新的默认值。0.2.x 使用的旧配套光照 Mod 应移除。
 
 ## 配置
 
