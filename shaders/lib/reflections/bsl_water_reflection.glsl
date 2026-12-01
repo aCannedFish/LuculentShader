@@ -73,9 +73,18 @@ vec4 traceBslWaterReflection(sampler2D scene, sampler2D depths, vec3 origin, vec
     vec3 ray = normalize(mat3(gbufferModelViewInverse) * reflect(normalize(origin), normalize(normal)));
     vec3 start = (gbufferModelViewInverse * vec4(origin, 1.0)).xyz + fract(cameraPosition) + ray * 0.02;
     RtHit hit;
-    if (rtFirstHit(start, ray, 72.0, hit) != RT_HIT) return screen;
-    vec3 pos = start + ray * hit.distance;
-    vec3 colour = rtOutgoing(hit, pos, rtSunlight(hit, pos, shadowtex0));
+    int state = rtFirstHit(start, ray, 72.0, hit);
+    if (state == RT_INCOMPLETE) {
+        // Capacity loss cannot certify an open sky ray. Retain local measured
+        // pre-hand radiance as a low-detail fallback for the missing coverage.
+        vec4 clip = gbufferProjection * vec4(origin, 1.0);
+        vec2 uv = clamp(clip.xy / clip.w * 0.5 + 0.5, vec2(0.0), vec2(1.0));
+        vec3 nearby = textureLod(scene, uv, 0.0).rgb;
+        return vec4(mix(nearby, screen.rgb, screen.a), 1.0);
+    }
+    if (state != RT_HIT) return screen;
+    vec3 pos;
+    vec3 colour = rtMirrorLighting(start, ray, hit, shadowtex0, pos);
     vec3 worldReceiver = (gbufferModelView * vec4(pos - fract(cameraPosition), 1.0)).xyz;
     receiver = mix(worldReceiver, receiver, screen.a);
     return vec4(mix(colour, screen.rgb, screen.a), 1.0);

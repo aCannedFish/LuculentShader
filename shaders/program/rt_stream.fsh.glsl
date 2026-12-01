@@ -29,8 +29,8 @@ void main() {
         vec3 start = (gbufferModelViewInverse * vec4(origin, 1.0)).xyz + fract(cameraPosition) + ray * 0.02;
         RtHit hit;
         if (rtFirstHit(start, ray, 72.0, hit) == RT_HIT) {
-            vec3 pos = start + ray * hit.distance;
-            vec3 outgoing = rtOutgoing(hit, pos, rtSunlight(hit, pos, shadowtex0));
+            vec3 pos;
+            vec3 outgoing = rtMirrorLighting(start, ray, hit, shadowtex0, pos);
             if (isEyeInWater == 0)
                 outgoing = reflectionAirMedium(outgoing, hit.distance, direction * hit.distance, origin);
             vec2 blueWeight = unpackHalf2x16(record.w);

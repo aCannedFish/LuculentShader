@@ -24,7 +24,7 @@ void main() {
         rtNativePeak = 0u;
         rtMaterialPeak = 0u;
         rtLitVertices = 0u;
-        rtCaptureCount = 0u;
+        rtActiveTileCount = 0u;
         rtFrame = uint(frameCounter) + 1u;
     }
 }

@@ -45,4 +45,23 @@ vec3 rtOutgoing(RtHit hit, vec3 position, vec3 sunVisibility) {
     vec3 sky = pow(max(skyColor, vec3(0.0)), vec3(2.2)) * hit.light.y * hit.light.y * 0.28;
     return hit.albedo * (sky + block + sunVisibility + hit.light.z * 1.8);
 }
+// Continue through glass while preserving its surface reflection and colour
+// attenuation. If coverage ends, use only locally observed surface lighting.
+vec3 rtMirrorLighting(vec3 start, vec3 ray, RtHit first, sampler2D depths, out vec3 lastPoint) {
+    RtHit hit = first;
+    vec3 result = vec3(0.0);
+    vec3 throughput = vec3(1.0);
+    for (int layer = 0; layer < 4; ++layer) {
+        lastPoint = start + ray * hit.distance;
+        vec3 lit = rtOutgoing(hit, lastPoint, rtSunlight(hit, lastPoint, depths));
+        if (!hit.glass) return result + throughput * lit;
+        float cosine = max(dot(-ray, hit.normal), 0.0);
+        float fresnel = 0.04 + 0.96 * pow(1.0 - cosine, 5.0);
+        result += throughput * lit * fresnel;
+        throughput *= (1.0 - fresnel) * mix(vec3(1.0), sqrt(hit.albedo), 0.65);
+        start = lastPoint + ray * 0.003;
+        if (rtFirstHit(start, ray, 48.0, hit) != RT_HIT) return result + throughput * lit;
+    }
+    return result;
+}
 #endif

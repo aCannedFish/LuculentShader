@@ -10,10 +10,11 @@ layout(std430, binding = 2) buffer RtLights {
     uint rtNativePeak;
     uint rtMaterialPeak;
     uint rtLitVertices;
-    uint rtCaptureCount;
+    uint rtActiveTileCount;
     uint rtEmissionTints[131072];
     uint rtSceneHash[2048];
     uint rtProbeSignatures[2048];
+    uint rtActiveTiles[2048];
 };
 
 int rtTileIndex(ivec3 tile) {

@@ -134,7 +134,22 @@ float lpvSourceEnergy(float distance, float emission) {
 // changing a discrete top-three list cannot instantly replace its colour.
 // Additive light commutes with interpolation. Accumulate each cell directly to
 // avoid dynamically indexed candidate arrays and per-pixel identity searches.
+uniform sampler3D rtDirectTex;
 vec3 lpvSurfaceDirect(vec3 receiver, vec3 normal, out float explained) {
+#if RT_FAST_LIGHTING == 1
+    vec3 axis = abs(normal);
+    int dominant = axis.x > max(axis.y, axis.z) ? 0 : (axis.y > axis.z ? 1 : 2);
+    receiver[dominant] = floor(receiver[dominant]) + 0.5;
+    vec3 uv = clamp(receiver, vec3(0.5), vec3(lpvShape()) - 0.5) / vec3(lpvShape());
+    vec4 light = vec4(0.0);
+    for (int i = 0; i < 3; ++i) {
+        int face = 2 * i + int(normal[i] < 0.0);
+        vec3 address = vec3(uv.xy, (uv.z + float(face)) / 6.0);
+        light += textureLod(rtDirectTex, address, 0.0) * normal[i] * normal[i];
+    }
+    explained = light.a;
+    return light.rgb;
+#else
     vec3 direct = vec3(0.0);
     explained = 0.0;
     vec3 axis = abs(normal);
@@ -175,6 +190,7 @@ vec3 lpvSurfaceDirect(vec3 receiver, vec3 normal, out float explained) {
         }
     }
     return direct;
+#endif
 }
 
 vec3 lpvBlockLight(vec3 viewPosition, vec3 normalView, vec3 nativeRadiance) {

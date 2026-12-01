@@ -55,7 +55,7 @@ bool rtIntersect(uint id, vec3 origin, vec3 ray, float low, inout RtHit hit) {
 // ray leaving the capture box has a distinct result from a verified clear ray.
 int rtFirstHit(vec3 origin, vec3 ray, float limit, out RtHit hit) {
     hit.distance = limit;
-    if (rtFrame != uint(frameCounter) + 1u) return RT_UNKNOWN;
+    if (rtFrame != uint(frameCounter) + 1u) return RT_INCOMPLETE;
     if ((rtOverflow & 2u) != 0u) return RT_INCOMPLETE;
     ivec3 cell = rtBin(origin);
     ivec3 stepCell = ivec3(sign(ray));
@@ -99,7 +99,7 @@ int rtFirstHit(vec3 origin, vec3 ray, float limit, out RtHit hit) {
         next += stride * vec3(advance);
         low = max(0.001, crossing - 0.0001);
     }
-    return RT_UNKNOWN;
+    return RT_INCOMPLETE;
 }
 
 // Follow transparent intersections on the same ray until the light, an opaque

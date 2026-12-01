@@ -110,6 +110,25 @@ vec3 pbrLocalGloss(SurfaceMaterial m, vec3 normalView, vec3 tangentView, vec3 po
     vec3 receiver = world - vec3(lpvOrigin(cameraPosition));
     ivec3 cellHere = ivec3(floor(receiver));
     if (!lpvInside(cellHere) || rtTileCandidates[rtTileIndex(cellHere / 4)].x < 0) return vec3(0.0);
+#if RT_FAST_LIGHTING == 1
+    ivec4 ids = rtTileCandidates[rtTileIndex(cellHere / 4)];
+    vec3 sum = vec3(0.0);
+    for (int entry = 0; entry < 3 && ids[entry] >= 0; ++entry) {
+        ivec3 source = lpvCell(ids[entry]);
+        uint material = lpvVoxel(source);
+        vec3 delta = vec3(source) + vec3(0.5, 0.72, 0.5) - receiver;
+        float distance = length(delta);
+        float energy = lpvSourceEnergy(distance, lpvEmission(material));
+        if (energy <= 0.0) continue;
+        ivec2 address = lpvAddress(cellHere) + ivec2(0, entry * textureSize(colortex8, 0).y);
+        vec3 colour = lpvColour(material);
+        vec3 flux = colour * colour * energy * texelFetch(colortex11, address, 0).rgb;
+#if ENABLE_COLOURED_LIGHTING == 0
+        flux = vec3(luma(flux));
+#endif
+        sum += materialAnisotropicSpecular(m, normal, tangent, view, delta / max(0.001, distance), flux, anisotropy);
+    }
+#else
     vec3 axis = abs(normal);
     vec3 plane = axis.x >= axis.y && axis.x >= axis.z ? vec3(0.0, 1.0, 1.0)
         : axis.y >= axis.z ? vec3(1.0, 0.0, 1.0) : vec3(1.0, 1.0, 0.0);
@@ -148,6 +167,7 @@ vec3 pbrLocalGloss(SurfaceMaterial m, vec3 normalView, vec3 tangentView, vec3 po
             }
         }
     }
+    #endif
     vec3 border = vec3(lpvShape()) * 0.5 - abs(world - cameraPosition);
     return sum * smoothstep(1.0, 5.0, min(border.x, min(border.y, border.z)));
 #else

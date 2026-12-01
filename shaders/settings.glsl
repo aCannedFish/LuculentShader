@@ -628,6 +628,7 @@ const vec4 colortex9ClearColor = vec4(0.0, 0.0, 0.0, 0.0);
 // 4 = 深度缓冲（越远越白）
 // 5 = 泛光缓冲
 // 6 = 视图空间坐标
+#define RT_FAST_LIGHTING 1 // [0 1]
 #define RT_OPTICS_STRIDE 2 // [1 2]
 #define RT_VIEW 0 // [0 1 2]
 #ifndef DEBUG_VIEW

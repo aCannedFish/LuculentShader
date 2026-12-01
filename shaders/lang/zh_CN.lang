@@ -380,3 +380,5 @@ value.RT_VIEW.1=世界首次命中
 value.RT_VIEW.2=仅世界倒影
 
 option.RT_OPTICS_STRIDE=倒影采样间距
+
+option.RT_FAST_LIGHTING=缓存方块漫射光

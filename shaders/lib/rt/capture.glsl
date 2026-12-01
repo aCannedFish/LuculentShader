@@ -19,9 +19,17 @@ void rtCaptureTriangle() {
         tri.a = a;
         tri.ab = ab;
         tri.ac = ac;
-        tri.uvA = packUnorm2x16(gTexCoord[0]);
-        tri.uvB = packUnorm2x16(gTexCoord[1]);
-        tri.uvC = packUnorm2x16(gTexCoord[2]);
+        vec2 uvOffset = vec2(0.0);
+        vec2 uvScale = vec2(1.0);
+        vec2 extent = spriteBounds.zw - spriteBounds.xy;
+        if (isTerrainStage() && all(greaterThan(extent, vec2(0.0)))
+            && any(notEqual(textureSize(gtexture, 0), atlasSize))) {
+            uvOffset = spriteBounds.xy;
+            uvScale = extent;
+        }
+        tri.uvA = packUnorm2x16(uvOffset + uvScale * gTexCoord[0]);
+        tri.uvB = packUnorm2x16(uvOffset + uvScale * gTexCoord[1]);
+        tri.uvC = packUnorm2x16(uvOffset + uvScale * gTexCoord[2]);
         vec4 tint = (gColor[0] + gColor[1] + gColor[2]) / 3.0;
         vec2 levels = (gCasterLight[0] + gCasterLight[1] + gCasterLight[2]) / 3.0;
         bool actor = isActorStage();
