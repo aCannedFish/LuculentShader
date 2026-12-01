@@ -12,6 +12,5 @@ uniform mat3 normalMatrix;
 
 // deferred.vsh：全屏复制不透明场景，顶点由加载器提供。
 void main() {
-    gl_Position = (projectionMatrix * modelViewMatrix * vec4(vaPosition + modelOffset, 1.0));
+    gl_Position = vec4(vaPosition.xy * 2.0 - 1.0, 0.0, 1.0);
 }
-

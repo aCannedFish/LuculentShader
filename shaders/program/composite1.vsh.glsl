@@ -25,7 +25,6 @@ uniform mat3 normalMatrix;
 SIMPLE_VARYING float vAirDensityModulation;
 
 void main() {
-    gl_Position = (projectionMatrix * modelViewMatrix * vec4(vaPosition + modelOffset, 1.0));
+    gl_Position = vec4(vaPosition.xy * 2.0 - 1.0, 0.0, 1.0);
     vAirDensityModulation = mix(0.98, 1.02, cloudVolumeNoise(cameraPosition / 2048.0).r);
 }
-

@@ -3,7 +3,13 @@
 // Flat regions retain their centre sample. Dithering and HUD rendering follow AA.
 vec3 displaySample(sampler2D scene, vec2 uv, vec2 pixel) {
     vec2 validUv = clamp(uv, pixel * 0.5, vec2(1.0) - pixel * 0.5);
-    return textureLod(scene, validUv, 0.0).rgb;
+    ivec2 size = textureSize(scene, 0);
+    vec2 coordinate = validUv * vec2(size) - 0.5;
+    ivec2 base = clamp(ivec2(floor(coordinate)), ivec2(0), size - 1);
+    ivec2 next = min(base + 1, size - 1);
+    vec2 f = fract(coordinate);
+    return mix(mix(texelFetch(scene, base, 0).rgb, texelFetch(scene, ivec2(next.x, base.y), 0).rgb, f.x),
+               mix(texelFetch(scene, ivec2(base.x, next.y), 0).rgb, texelFetch(scene, next, 0).rgb, f.x), f.y);
 }
 
 float displayLuma(vec3 colour) {
@@ -62,7 +68,7 @@ vec3 filterDisplayEdges(sampler2D scene, vec2 uv) {
     low = min(low, min(min(north, south), min(west, east)));
     high = max(high, max(max(north, south), max(west, east)));
     float contrast = high - low;
-    if (contrast < max(0.03125, high * 0.125)) {
+    if (contrast < max(0.018, high * 0.085)) {
         return centre;
     }
 

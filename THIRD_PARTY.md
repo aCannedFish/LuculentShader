@@ -42,3 +42,5 @@ Luculent RT 的实现依据以下公开资料独立编写。
 - [Majercik 等，Dynamic Diffuse Global Illumination with Ray-Traced Irradiance Fields](https://jcgt.org/published/0008/02/01/paper.pdf)，用于方向探针与遮挡距离插值。
 - [Unreal Engine Lumen](https://dev.epicgames.com/documentation/en-us/unreal-engine/lumen-technical-details-in-unreal-engine) 与 [Godot SDFGI](https://docs.godotengine.org/en/stable/tutorials/3d/global_illumination/using_sdfgi.html)，用于比较世界场景表示、更新范围与屏幕追踪。
 - [voxel-base](https://github.com/gri573/voxel-base)、[Rethinking Voxels](https://github.com/gri573/rethinking-voxels) 与 [Photon](https://github.com/sixthsurge/photon)，用于比较 Minecraft 原生几何捕获、射线可见性和体素彩光传播。
+- [RTX Remix 光照](https://docs.omniverse.nvidia.com/kit/docs/rtx_remix/latest/docs/runtimeinterface/renderingtab/remix-runtimeinterface-rendering-lighting.html)与[降噪](https://docs.omniverse.nvidia.com/kit/docs/rtx_remix/latest/docs/runtimeinterface/renderingtab/remix-runtimeinterface-rendering-denoising.html)，用于对照面积光源、遮挡和时域稳定性。
+- [SEUS PTGI](https://www.sonicether.com/seus/) 与 [Complementary Reimagined](https://github.com/ComplementaryDevelopment/ComplementaryReimagined)，用于比较屏外光照、时域累积和色调映射。

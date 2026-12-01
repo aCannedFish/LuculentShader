@@ -115,7 +115,7 @@ void main() {
             material.metallic = max(0.0, texelFetch(colortex2, ivec2(gl_FragCoord.xy), 0).a);
             vec3 weight = materialSurfaceWeight(material, physical.a, dot(normal, normalize(-position)))
                 * amount * MATERIAL_REFLECTION_STRENGTH;
-            vec3 environment = materialAmbientEnvironment(worldNormal, lm) * ambientVisibility;
+            vec3 environment = materialAmbientEnvironment(worldNormal, lm, position) * ambientVisibility;
             float confidence;
             vec3 delta = solidGlossCorrection(colortex15, depthtex2, position, normal, physical.a,
                 weight, environment, confidence) * (1.0 - getFogFactor(length(position)));
@@ -151,7 +151,7 @@ void main() {
                 original.f0 = physical.rgb;
                 original.roughness = max(physical.a, MATERIAL_GLOSS_ROUGHNESS);
                 original.metallic = metallic;
-                vec3 oldEnvironment = materialAmbientEnvironment(worldNormal, lightmap)
+                vec3 oldEnvironment = materialAmbientEnvironment(worldNormal, lightmap, position)
                     * materialSurfaceWeight(original, physical.a, dot(normal, view)) * MATERIAL_REFLECTION_STRENGTH;
                 oldEnvironment *= float(ENABLE_MATERIAL_REFLECTIONS);
                 oldEnvironment *= ambientVisibility;

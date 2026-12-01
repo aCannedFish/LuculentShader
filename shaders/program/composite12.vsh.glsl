@@ -11,5 +11,5 @@ uniform mat4 projectionMatrix;
 uniform mat3 normalMatrix;
 /* 泛光垂直过滤的全屏四边形，由加载器按泛光视口缩放。 */
 void main() {
-    gl_Position = (projectionMatrix * modelViewMatrix * vec4(vaPosition + modelOffset, 1.0));
+    gl_Position = vec4(vaPosition.xy * 2.0 - 1.0, 0.0, 1.0);
 }

@@ -90,7 +90,7 @@ vec3 computePbrLighting(LabPbrMaterial pbr, vec3 normal, vec2 lightmap, vec3 sha
     vec3 direct = vec3(0.0);
     if (reflective) {
         vec3 direction = normalize(mat3(gbufferModelViewInverse) * normal);
-        environment = materialAmbientEnvironment(direction, lightmap)
+        environment = materialAmbientEnvironment(direction, lightmap, position)
             * materialSurfaceWeight(m, sqrt(max(pbr.roughness, 0.0)), dot(normal, view)) * strength;
         direct = pbrDirectGloss(m, normal, position, uv, lightmap, shadow) * strength;
     }

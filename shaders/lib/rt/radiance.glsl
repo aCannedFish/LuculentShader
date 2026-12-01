@@ -13,9 +13,23 @@ vec3 rtSunlight(RtHit hit, vec3 position, sampler2D depths) {
     vec4 clip = shadowProjection * shadowModelView * vec4(rel, 1.0);
     vec3 uv = distortShadow(clip.xyz / clip.w) * 0.5 + 0.5;
     if (any(lessThan(uv, vec3(0.0))) || any(greaterThan(uv, vec3(1.0)))) return vec3(0.0);
-    float visible = step(uv.z - 0.00025, textureLod(depths, uv.xy, 0.0).r);
-    vec3 sun = dot(sunPosition, upPosition) > 0.0 ? vec3(1.0, 0.89, 0.74) : vec3(0.055, 0.073, 0.11);
-    return sun * visible * max(dot(normal, dir), 0.0) * (1.0 - 0.75 * rainStrength);
+    ivec2 size = textureSize(depths, 0);
+    vec2 coordinate = uv.xy * vec2(size) - 0.5;
+    ivec2 base = ivec2(floor(coordinate));
+    vec2 f = fract(coordinate);
+    vec4 visibility;
+    for (int i = 0; i < 4; ++i) {
+        ivec2 tap = clamp(base + ivec2(i & 1, i >> 1), ivec2(0), size - 1);
+        visibility[i] = step(uv.z - 0.00025, texelFetch(depths, tap, 0).r);
+    }
+    float visible = mix(mix(visibility.x, visibility.y, f.x), mix(visibility.z, visibility.w, f.x), f.y);
+    // A probe can update on either side of the sun/moon shadow-map switch.
+    // Fade each source through the horizon as in the primary lighting pass.
+    float sunHeight = dot(normalize(sunPosition), normalize(upPosition));
+    vec3 sunlight = vec3(1.0, 0.89, 0.74) * smoothstep(0.0, 0.04, sunHeight);
+    vec3 moonlight = vec3(0.055, 0.073, 0.11) * smoothstep(0.0, 0.04, -sunHeight);
+    return (sunlight + moonlight) * visible * max(dot(normal, dir), 0.0)
+        * (1.0 - 0.75 * rainStrength);
 #else
     return vec3(0.0);
 #endif
@@ -24,23 +38,7 @@ vec3 rtSunlight(RtHit hit, vec3 position, sampler2D depths) {
 vec3 rtOutgoing(RtHit hit, vec3 position, vec3 sunVisibility) {
     vec3 block = vec3(0.0);
 #if ENABLE_COLOURED_LIGHTING == 1 || GI_QUALITY > 0
-    vec3 receiver = position + hit.normal * 0.02;
-    ivec3 cell = ivec3(floor(receiver)) + rtExtent / 2;
-    if (lpvInside(cell)) {
-        ivec4 ids = rtTileCandidates[rtTileIndex(cell / 4)];
-        for (int i = 0; i < 3 && ids[i] >= 0; ++i) {
-            ivec3 source = lpvCell(ids[i]);
-            uint voxel = lpvVoxel(source);
-            if (lpvKind(voxel) != LPV_EMITTER) continue;
-            vec3 delta = vec3(source - rtExtent / 2) + 0.5 - receiver;
-            float distance = length(delta);
-            float cosine = max(dot(hit.normal, delta / max(0.001, distance)), 0.0);
-            vec3 rgb = lpvColour(voxel);
-            ivec2 address = lpvAddress(cell) + ivec2(0, i * textureSize(colortex8, 0).y);
-            vec3 transmission = texelFetch(colortex11, address, 0).rgb;
-            block += rgb * rgb * cosine * lpvSourceEnergy(distance, lpvEmission(voxel)) * transmission;
-        }
-    }
+    block = wlSurface(position + floor(cameraPosition), hit.normal);
 #endif
     vec3 sky = pow(max(skyColor, vec3(0.0)), vec3(2.2)) * hit.light.y * hit.light.y * 0.28;
     return hit.albedo * (sky + block + sunVisibility + hit.light.z * 1.8);

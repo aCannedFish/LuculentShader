@@ -21,7 +21,7 @@ SIMPLE_VARYING vec3 vUnderwaterTint;
 SIMPLE_VARYING vec3 vUnderwaterScatter;
 
 void main() {
-    gl_Position = (projectionMatrix * modelViewMatrix * vec4(vaPosition + modelOffset, 1.0));
+    gl_Position = vec4(vaPosition.xy * 2.0 - 1.0, 0.0, 1.0);
     vUnderwaterTint = vec3(1.0);
     vUnderwaterScatter = vec3(0.0);
     if (isEyeInWater == 1) {
@@ -30,4 +30,3 @@ void main() {
         vUnderwaterScatter = underwaterScatterColor(medium.a, medium.r);
     }
 }
-

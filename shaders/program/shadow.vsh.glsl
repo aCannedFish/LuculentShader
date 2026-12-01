@@ -15,11 +15,7 @@
  */
 #ifndef SIMPLE_CONVENTIONAL_VOXEL_GLSL
 #define SIMPLE_CONVENTIONAL_VOXEL_GLSL
-/* Compact local lighting. Fixed-size C5 is an image-only integer voxel store,
- * C10 holds three source identities, C11 their cached RGB transmission,
- * and C8 low-energy diffuse radiance. Direct RGB contributions remain separate
- * until the material consumer adds their independently shadowed radiance.
- */
+// Capture near-field material and native geometry votes for probe visibility.
 #include "/lib/lighting/local_volume.glsl"
 
 #if ENABLE_COLOURED_LIGHTING == 1 || GI_QUALITY > 0
@@ -128,6 +124,7 @@ in vec3 mc_Entity;
 
 in vec4 at_midBlock;
 flat out float gRtEmission;
+flat out uint gEmitterCell;
 #if ENABLE_COLOURED_LIGHTING == 1 || GI_QUALITY > 0
 #include "/lib/rt/emitters.glsl"
 #endif
@@ -241,8 +238,10 @@ void main() {
     rtCaptureMaterial(lpvCentre, int(round(mc_Entity.x)), clamp(at_midBlock.w, 0.0, 15.0),
         mc_midTexCoord, abs(vaUV0 - mc_midTexCoord), vaColor.rgb,
         clamp(float(vaUV2.y) / 240.0, 0.0, 1.0), gRtEmission);
+    gEmitterCell = gRtEmission > 0.0 ? wlKey(ivec3(floor(lpvCentre + 0.001))) : 0u;
 #else
     gRtEmission = 0.0;
+    gEmitterCell = 0u;
 #endif
 
     float alias = mc_Entity.x == 106.0 ? 100.0 : mc_Entity.x;

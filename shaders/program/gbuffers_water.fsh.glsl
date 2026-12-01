@@ -306,7 +306,7 @@ void main() {
         if (glass && amount > 0.0 && layer.a > 0.001) {
             SurfaceMaterial material = pbrBrdfMaterial(pbr);
             vec3 worldNormal = normalize(mat3(gbufferModelViewInverse) * normalView);
-            vec3 environment = materialAmbientEnvironment(worldNormal, lmCoord);
+            vec3 environment = materialAmbientEnvironment(worldNormal, lmCoord, vViewPos);
             vec3 weight = materialSurfaceWeight(material, roughness, dot(normalView, view))
                 * MATERIAL_REFLECTION_STRENGTH * amount;
             float confidence;

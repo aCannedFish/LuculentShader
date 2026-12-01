@@ -19,20 +19,25 @@ float reflectionSkyLightWeight(float skyLevel) {
 
 // The native light field supplies low-frequency local radiance when reflected
 // geometry is off screen. It never fabricates an unoccluded solar highlight.
-vec3 materialAmbientEnvironment(vec3 directionWorld, vec2 lmCoord) {
+vec3 materialAmbientEnvironment(vec3 directionWorld, vec2 lmCoord, vec3 viewPosition) {
+    vec3 local = blockLightRadiance(lmCoord);
+#if ENABLE_COLOURED_LIGHTING == 1
+    vec3 world = (gbufferModelViewInverse * vec4(viewPosition,1.0)).xyz + cameraPosition;
+    local = wlSurface(world, directionWorld);
+#endif
 #if SIMPLE_DIMENSION != 0
     vec3 environment = dimensionAmbient(directionWorld) * AMBIENT_STRENGTH;
 #if SIMPLE_DIMENSION == 1
     environment = mix(environment, dimensionBackground(directionWorld) * 1.8,
                       END_ATMOSPHERE * 0.65 * smoothstep(-0.2, 0.5, directionWorld.y));
 #endif
-    return environment + blockLightRadiance(lmCoord);
+    return environment + local;
 #else
     float sky = smoothstep(0.02, 0.95, lightmapLevel(lmCoord.y));
     // 隐藏面的环境回退与可见天空采用同一天气响应，阴雨时不残留晴天蓝色。
     vec3 environment = weatherSkyRadiance(toLinearSpace(skyColor)) * mix(0.15, 0.65, skyDaylight())
                      * mix(0.30, 1.0, directionWorld.y * 0.5 + 0.5);
-    return environment * sky + blockLightRadiance(lmCoord);
+    return environment * sky + local;
 #endif
 }
 #endif

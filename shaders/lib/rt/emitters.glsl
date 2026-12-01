@@ -1,5 +1,6 @@
 // Iris exposes the block's own emission level in at_midBlock.w. Sample the
 // sprite in its native atlas bounds. LabPBR reserves alpha 255 for no emission.
+#include "/lib/rt/world_register.glsl"
 uniform sampler2D specular;
 uniform int rtEmitterSamples;
 void rtCaptureMaterial(vec3 centre, int id, float nativeLevel, vec2 spriteCentre,
@@ -7,7 +8,7 @@ void rtCaptureMaterial(vec3 centre, int id, float nativeLevel, vec2 spriteCentre
     level = 0.0;
     if (!isTerrainStage()) return;
     ivec3 cell = ivec3(floor(centre + 0.001)) - lpvOrigin(cameraPosition);
-    if (!lpvInside(cell)) return;
+    bool nearCell = lpvInside(cell);
     vec3 base = textureLod(gtexture, spriteCentre, 1.0).rgb * tint;
     vec3 lit = vec3(0.0);
     float peak = 0.0;
@@ -18,6 +19,7 @@ void rtCaptureMaterial(vec3 centre, int id, float nativeLevel, vec2 spriteCentre
     vec2 spritePixels = max(2.0 * halfUv * vec2(textureSize(specular, 0)), vec2(1.0));
     float meanMask = textureLod(specular, spriteCentre, floor(log2(min(spritePixels.x, spritePixels.y)))).a;
     bool inspectSprite = nativeLevel > 0.0 || (meanMask > 0.0 && meanMask < 0.998);
+    if (!nearCell && !inspectSprite) return;
     for (int y = 0; inspectSprite && y < rtEmitterSamples; ++y) {
         for (int x = 0; x < rtEmitterSamples; ++x) {
             vec2 uv = spriteCentre + ((vec2(x, y) + 0.5) / float(rtEmitterSamples) * 2.0 - 1.0) * halfUv;
@@ -52,6 +54,11 @@ void rtCaptureMaterial(vec3 centre, int id, float nativeLevel, vec2 spriteCentre
     } else {
         material = lpvPackMaterial(pow(base, vec3(2.2)), LPV_SOLID, int(round(skyLevel * 15.0)), true);
     }
+    if (level > 0.0) {
+        uint rank = uint(clamp(round(4096.0 * strongest), 1.0, 255.0));
+        wlRegisterSource(ivec3(floor(centre + 0.001)), uint(level), (rank << 24u) | (material & 0xffffffu), vec3(0.5) - at_midBlock.xyz / 64.0);
+    }
+    if (!nearCell) return;
     int index = lpvIndex(cell);
     atomicMax(rtNativeCells[index], material);
     if (level > 0.0) {

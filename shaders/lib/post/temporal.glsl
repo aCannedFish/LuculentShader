@@ -42,6 +42,30 @@ bool postReadHistory(vec2 uv, float expectedDepth, bool sky, bool hand, out vec3
     return total > 0.25;
 }
 
+// 静止镜头的轮廓像素可同时覆盖远近两个表面。发生深度切换时，只在
+// 本帧解抖足迹内仍有相同深度时复用上一帧覆盖率，避开手持层与遮挡变化。
+bool postReadStationaryEdge(ivec2 pixel, ivec2 base, vec2 fraction, out vec3 color) {
+    if (postReservedPixel(pixel)) return false;
+    vec4 history = texelFetch(colortex13, pixel, 0);
+    if (history.a < 0.0 || any(isnan(history)) || any(isinf(history))) return false;
+    ivec2 last = textureSize(depthtex0, 0) - 1;
+    for (int i = 0; i < 4; ++i) {
+        ivec2 corner = ivec2(i & 1, i >> 1);
+        vec2 weight = mix(1.0 - fraction, fraction, vec2(corner));
+        if (weight.x * weight.y < 0.005) continue;
+        ivec2 tap = clamp(base + corner, ivec2(0), last);
+        float depth = texelFetch(depthtex0, tap, 0).r;
+        if (depth < 0.56 && texelFetch(depthtex2, tap, 0).r > depth + 0.00001) continue;
+        bool sky = depth >= 0.999999;
+        float linearDepth = sky ? 0.0 : postLinearDepth(depth);
+        if (sky != (history.a == 0.0)
+            || abs(linearDepth - history.a) > max(0.08, history.a * 0.015)) continue;
+        color = max(history.rgb, vec3(0.0));
+        return true;
+    }
+    return false;
+}
+
 vec3 postTemporalResolve(ivec2 pixel, vec2 uv, bool valid, out float storedDepth) {
     float depth = texelFetch(depthtex0, pixel, 0).r;
     bool sky = depth >= 0.999999;
@@ -51,6 +75,17 @@ vec3 postTemporalResolve(ivec2 pixel, vec2 uv, bool valid, out float storedDepth
 #if ENABLE_TAA == 0 || DEBUG_VIEW != 0
     return centre;
 #else
+    vec2 sampleAt = vec2(pixel) + postJitter(frameCounter) * vec2(textureSize(colortex0, 0));
+    ivec2 base = ivec2(floor(sampleAt));
+    vec2 fraction = fract(sampleAt);
+    vec3 current = vec3(0.0);
+    ivec2 last = textureSize(colortex0, 0) - 1;
+    for (int i = 0; i < 4; ++i) {
+        ivec2 corner = ivec2(i & 1, i >> 1);
+        vec2 weight = mix(1.0 - fraction, fraction, vec2(corner));
+        current += texelFetch(colortex0, clamp(base + corner, ivec2(0), last), 0).rgb * weight.x * weight.y;
+    }
+    centre = max(current, vec3(0.0));
     if (!valid || lightningPulse(lightningState()) > 0.015) {
         return centre;
     }
@@ -61,12 +96,14 @@ vec3 postTemporalResolve(ivec2 pixel, vec2 uv, bool valid, out float storedDepth
     if (any(lessThan(previous.xy, vec2(0.0))) || any(greaterThan(previous.xy, vec2(1.0)))) {
         return centre;
     }
+    ivec2 size = textureSize(colortex0, 0);
+    float velocity = length((uv - previous.xy) * vec2(size));
     vec3 history;
     if (!postReadHistory(previous.xy, previous.z, sky, hand, history)) {
-        return centre;
+        if (hand || velocity >= 0.05 || length(cameraPosition - previousCameraPosition) > 0.0001
+            || !postReadStationaryEdge(pixel, base, fraction, history)) return centre;
     }
 
-    ivec2 size = textureSize(colortex0, 0);
     vec3 low = vec3(1e20);
     vec3 high = vec3(-1e20);
     vec3 mean = vec3(0.0);
@@ -90,7 +127,6 @@ vec3 postTemporalResolve(ivec2 pixel, vec2 uv, bool valid, out float storedDepth
     history = max(postFromYCoCg(clipped), vec3(0.0));
     history /= max(1.0 - luma(history), 0.0001);
 
-    float velocity = length((uv - previous.xy) * vec2(size));
     // 以被邻域裁去的历史量判断反应性，子像素覆盖变化仍能正常累积。
     float rejection = length(compressed - postFromYCoCg(clipped));
     float weight = TAA_HISTORY_WEIGHT * exp(-rejection * 8.0) / (1.0 + velocity * 0.04);

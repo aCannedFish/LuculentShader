@@ -200,8 +200,15 @@ void main() {
      *   2. 在 UV 周围采 3x3 个点，比较深度，得到 9 个"受光/被遮挡"的判断
      *   3. 求平均 -> 得到一个 0 到 1 之间的连续系数，软阴影就是这么来的
      */
-    vec3 shadow = getSurfaceShadowFactor(vShadowClipPos, normalView,
+    // Determine the light-facing side from the mesh. A normal map can turn a
+    // texel toward the sun even when the whole face is parallel to its rays.
+    vec3 geometricNormal = safeNormalize(vNormalView, vec3(0.0, 1.0, 0.0));
+    vec3 shadow = getSurfaceShadowFactor(vShadowClipPos, geometricNormal,
                                          viewDistance, lmCoord.y);
+#if SIMPLE_DIMENSION == 0
+    float solarIncidence = dot(geometricNormal, getLightDirView());
+    shadow *= smoothstep(0.0, 0.035, solarIncidence);
+#endif
 
     /* =======================================================================
      * 第五步：光照

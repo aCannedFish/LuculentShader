@@ -387,4 +387,4 @@ value.RT_VIEW.2=World reflections only
 
 option.RT_OPTICS_STRIDE=Water reflection sample spacing
 
-option.RT_FAST_LIGHTING=Cache diffuse block lighting
+value.COLOR_GRADE.3=Slate dusk

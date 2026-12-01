@@ -199,6 +199,9 @@ int captureWaterEntityTriangle() {
 
 flat in float gRtEmission[];
 #include "/lib/rt/scene.glsl"
+flat in uint gEmitterCell[];
+#include "/lib/rt/world_geometry.glsl"
+#include "/lib/rt/world_capture.glsl"
 #include "/lib/rt/capture.glsl"
 
 void main() {

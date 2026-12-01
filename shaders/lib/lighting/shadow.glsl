@@ -4,48 +4,15 @@
 /* 共享 PCSS 近似：遮挡搜索决定半影宽度，接收面斜率补偿避免掠射光的阴影脱离。 */
 #include "/lib/lighting/shadow_filter_forward.glsl"
 
-// 发光方块对其阴影的补光：紧贴光源处几乎完全照亮，约 15 格（最大光照等级）后消失。
-const float SHADOW_EMITTER_FILL = 0.85;
-
-// shadowcolor0 只记录离太阳最近的投影体，看不到发光体背后的实体。
-// 发光体在阴影图上只占很小的面积：若周围一格内的光线在到达接收面前已被不透明体挡住，
-// 说明发光体与接收点之间还隔着实体（如方块顶上的火把投到方块背后），此时不补光。
-bool shadowEmitterOccluded(vec2 sampleUv, float receiver, vec2 gradient, float uvPerBlock) {
-    // 接收面起伏半格以内不算遮挡。
-    float margin = 0.25 * abs(shadowProjection[2][2]);
-    for (int index = 0; index < 6; index++) {
-        vec2 tapUv = shadowTexelCenter(sampleUv + shadowDiskOffset(index, 6) * uvPerBlock);
-        if (abs(texture(shadowcolor0, tapUv).a - 0.75) < 0.125) {
-            continue;
-        }
-        float tapReceiver = receiver + dot(gradient, tapUv - sampleUv);
-        if (texture(shadowtex1, tapUv).r < tapReceiver - margin) {
-            return true;
-        }
-    }
-    return false;
-}
-
 // 单个滤波样本的 RGB 传递。仅在 shadowtex0 显示遮挡时读取类别，未遮挡样本不增加开销。
-vec3 shadowSampleTransfer(vec2 sampleUv, float receiver, float depth,
-                          vec2 gradient, float uvPerBlock) {
+vec3 shadowSampleTransfer(vec2 sampleUv, float receiver, float depth) {
     if (receiver <= depth) {
         return vec3(1.0);
     }
     vec4 caster = texture(shadowcolor0, sampleUv);
     // 只认 shadow.fsh 写入的类别标记；其余 alpha（含白色清屏值）都是不透明遮挡。
-    if (abs(caster.a - 0.75) < 0.125) {
-        if (shadowEmitterOccluded(sampleUv, receiver, gradient, uvPerBlock)) {
-            return vec3(0.0);
-        }
-        float separation = shadowDepthToBlocks(receiver - depth);
-        vec3 hue = toLinearSpace(caster.rgb);
-        hue /= max(max(hue.r, hue.g), max(hue.b, 0.001));
-#if ENABLE_COLOURED_LIGHTING == 0
-        hue = vec3(1.0);
-#endif
-        return hue * SHADOW_EMITTER_FILL * (1.0 - smoothstep(1.5, 15.0, separation));
-    }
+    // Emission belongs to local light transport. An opaque lamp still
+    // obstructs the sun, including when a separate wall encloses the lamp.
     // 半透明投影体之后若还有不透明遮挡，则仍为完整阴影。
     if (abs(caster.a - 0.5) < 0.125 && receiver <= texture(shadowtex1, sampleUv).r) {
 #if ENABLE_COLOURED_LIGHTING == 0
@@ -55,6 +22,23 @@ vec3 shadowSampleTransfer(vec2 sampleUv, float receiver, float depth,
 #endif
     }
     return vec3(0.0);
+}
+
+// Compare each of the four native texels on the receiver plane, then interpolate
+// visibility and glass transmission with the pixel's continuous bilinear weights.
+vec3 stableShadowTransfer(vec2 uv, vec2 centre, float receiver, vec2 gradient) {
+    ivec2 size = textureSize(shadowtex0, 0);
+    vec2 p = uv * vec2(size) - 0.5;
+    ivec2 base = ivec2(floor(p));
+    vec2 f = fract(p);
+    vec3 transfer[4];
+    for (int i = 0; i < 4; ++i) {
+        ivec2 pixel = clamp(base + ivec2(i & 1, i >> 1), ivec2(0), size - 1);
+        vec2 sampleUv = (vec2(pixel) + 0.5) / vec2(size);
+        transfer[i] = shadowSampleTransfer(sampleUv, receiver + dot(gradient, sampleUv - centre),
+            texelFetch(shadowtex0, pixel, 0).r);
+    }
+    return mix(mix(transfer[0], transfer[1], f.x), mix(transfer[2], transfer[3], f.x), f.y);
 }
 
 vec3 getSurfaceShadowFactor(vec4 shadowClipPos, vec3 normalView, float viewDistance,
@@ -84,10 +68,7 @@ vec3 getSurfaceShadowFactor(vec4 shadowClipPos, vec3 normalView, float viewDista
     }
     float texel = 1.0 / shadowTextureResolution();
 #if SHADOW_SOFTNESS == 0
-    vec2 sampleUv = shadowTexelCenter(uv.xy);
-    vec3 transfer = shadowSampleTransfer(sampleUv, receiver + dot(gradient, sampleUv - uv.xy),
-                                         texture(shadowtex0, sampleUv).r,
-                                         gradient, shadowUvPerBlock(distortion));
+    vec3 transfer = stableShadowTransfer(uv.xy, uv.xy, receiver, gradient);
 #else
     const int blockerSamples = SHADOW_SOFTNESS == 1 ? 5 : 9;
     const int filterSamples = SHADOW_SOFTNESS == 1 ? 8 : 12;
@@ -104,18 +85,13 @@ vec3 getSurfaceShadowFactor(vec4 shadowClipPos, vec3 normalView, float viewDista
             blockers += 1.0;
         }
     }
-    if (blockers < 0.5) {
-        return vec3(1.0);
-    }
-    float separation = shadowDepthToBlocks(max(receiver - blockerSum / blockers, 0.0));
+    float separation = blockers > 0.0
+        ? shadowDepthToBlocks(max(receiver - blockerSum / blockers, 0.0)) : 0.0;
     float radius = shadowFilterRadius(separation, distortion);
-    float uvPerBlock = shadowUvPerBlock(distortion);
     vec3 transfer = vec3(0.0);
     for (int index = 0; index < filterSamples; index++) {
-        vec2 sampleUv = shadowTexelCenter(uv.xy + shadowDiskOffset(index, filterSamples) * radius);
-        transfer += shadowSampleTransfer(sampleUv, receiver + dot(gradient, sampleUv - uv.xy),
-                                         texture(shadowtex0, sampleUv).r,
-                                         gradient, uvPerBlock);
+        vec2 sampleUv = uv.xy + shadowDiskOffset(index, filterSamples) * radius;
+        transfer += stableShadowTransfer(sampleUv, uv.xy, receiver, gradient);
     }
     transfer /= float(filterSamples);
 #endif

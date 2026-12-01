@@ -17,6 +17,11 @@ void main() {
     ivec3 fixedVertex = cameraBlock * 32 + ivec3(round(tri.a * 32.0));
     uint signature = rtPositionHash(fixedVertex) ^ rtPositionHash(ivec3(round(tri.ab * 32.0)))
         ^ rtMixBits(rtPositionHash(ivec3(round(tri.ac * 32.0)))) ^ tri.uvA ^ tri.lighting;
+    // Probe links follow the same two-sided native alpha and glass tests as
+    // secondary rays. A material or animated cutout can change at fixed vertices.
+    signature ^= rtMixBits(tri.uvB) ^ rtMixBits(tri.uvC + 1u) ^ rtMixBits(tri.flags);
+    if ((tri.flags & 1u) != 0u) signature ^= rtMixBits(tri.actorAlpha);
+    if ((tri.flags & 2u) != 0u) signature ^= rtMixBits(tri.tint);
     atomicAdd(rtSceneHash[rtRingTile(tile)], rtMixBits(signature));
     vec3 b = tri.a + tri.ab;
     vec3 c = tri.a + tri.ac;

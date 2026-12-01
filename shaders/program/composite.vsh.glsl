@@ -17,8 +17,8 @@ uniform mat3 normalMatrix;
  后处理程序渲染的是一个覆盖整个屏幕的矩形（全屏四边形）。
  它没有"模型"，顶点坐标直接由 OptiFine 提供，铺满 [-1,1] 的裁剪空间。
 
- 因此这里只需要 (projectionMatrix * modelViewMatrix * vec4(vaPosition + modelOffset, 1.0))：
-   (projectionMatrix * modelViewMatrix * vec4(vaPosition + modelOffset, 1.0)) 是 GLSL 120 的内置函数，
+ 因此这里只需要 vec4(vaPosition.xy * 2.0 - 1.0, 0.0, 1.0)：
+   vec4(vaPosition.xy * 2.0 - 1.0, 0.0, 1.0) 是 GLSL 120 的内置函数，
    等价于 (projectionMatrix * modelViewMatrix) * vec4(vaPosition + modelOffset, 1.0)。
    对全屏四边形来说，结果就是把四个角直接放到屏幕四个角上。
 
@@ -30,6 +30,5 @@ uniform mat3 normalMatrix;
 */
 
 void main() {
-    gl_Position = (projectionMatrix * modelViewMatrix * vec4(vaPosition + modelOffset, 1.0));
+    gl_Position = vec4(vaPosition.xy * 2.0 - 1.0, 0.0, 1.0);
 }
-

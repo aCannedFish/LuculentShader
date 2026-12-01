@@ -7,15 +7,19 @@ vec3 bslWaterReflectionBlur(vec2 uv, vec3 position) {
     return centre;
 #else
     if (frameCounter < 2 || length(cameraPosition - previousCameraPosition) > 8.0) return centre;
-    float depth = textureLod(depthtex2, uv, 0.0).r;
-    vec4 current = vec4(uv * 2.0 - 1.0, min(depth, 0.9999999) * 2.0 - 1.0, 1.0);
-    vec4 world = gbufferModelViewInverse * postRawProjectionInverse() * current;
+    // Velocity belongs to the observed moving water interface. A far bank or
+    // sky behind a shallow bed has a different parallax and cannot drive it.
+    vec4 current = postRawProjection() * vec4(position, 1.0);
+    current /= current.w;
+    vec4 world = gbufferModelViewInverse * vec4(position, 1.0);
     world /= world.w;
     world.xyz += cameraPosition - previousCameraPosition;
     vec4 previous = gbufferPreviousProjection * gbufferPreviousModelView * world;
     if (previous.w <= 1e-6) return centre;
     vec2 velocity = current.xy - previous.xy / previous.w;
-    velocity *= 0.001 / (max(frameTime, 0.0001) * (1.0 + length(velocity)));
+    velocity *= 0.001 / max(frameTime, 0.001);
+    vec2 extent = velocity * vec2(textureSize(colortex15, 0));
+    velocity *= min(1.0, 1.5 / max(length(extent), 0.001));
     vec2 size = vec2(textureSize(colortex15, 0));
     if (length(velocity * size) < 0.125) return centre;
 

@@ -86,6 +86,9 @@ vec3 applyTonemap(vec3 color) {
 #else
     float mappedLuminance = tonemapACES(luminance);
 #endif
+#if COLOR_GRADE == 3
+    mappedLuminance = mix(mappedLuminance, duskFilmResponse(luminance), COLOR_GRADE_STRENGTH);
+#endif
     color *= mappedLuminance / max(luminance, EPSILON);
     color = postColorGrade(color);
     // 色域边界处向同亮度中性颜色收敛，软化高光，避免单通道硬裁切。

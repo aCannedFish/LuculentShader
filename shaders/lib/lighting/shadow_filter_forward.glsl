@@ -30,6 +30,21 @@ float filteredShadowVisibility(sampler2D depthMap, vec2 uv, float receiver) {
     return visibility;
 }
 
+// Bilinear receiver-plane PCF moves continuously across shadow texels.
+float stableDepthVisibility(sampler2D depths, vec2 uv, float receiver, vec2 centre, vec2 gradient) {
+    ivec2 size = textureSize(depths, 0);
+    vec2 p = uv * vec2(size) - 0.5;
+    ivec2 base = ivec2(floor(p));
+    vec2 f = fract(p);
+    vec4 compare;
+    for (int i = 0; i < 4; ++i) {
+        ivec2 pixel = clamp(base + ivec2(i & 1, i >> 1), ivec2(0), size - 1);
+        vec2 sampleUv = (vec2(pixel) + 0.5) / vec2(size);
+        compare[i] = step(receiver + dot(gradient, sampleUv - centre), texelFetch(depths, pixel, 0).r);
+    }
+    return mix(mix(compare.x, compare.y, f.x), mix(compare.z, compare.w, f.x), f.y);
+}
+
 // 斜率补偿必须使用实际读到的阴影纹素中心，避免最近邻采样误差变成自阴影。
 vec2 shadowTexelCenter(vec2 uv) {
     float resolution = shadowTextureResolution();
@@ -122,9 +137,7 @@ float sampleSoftDirectionalShadow(sampler2D depthMap, vec4 clipPosition,
     }
     float texel = 1.0 / shadowTextureResolution();
 #if SHADOW_SOFTNESS == 0
-    vec2 sampleUv = shadowTexelCenter(uv.xy);
-    float visibility = step(receiver + dot(gradient, sampleUv - uv.xy),
-                            texture(depthMap, sampleUv).r);
+    float visibility = stableDepthVisibility(depthMap, uv.xy, receiver, uv.xy, gradient);
 #else
     const int blockerSamples = SHADOW_SOFTNESS == 1 ? 5 : 9;
     const int filterSamples = SHADOW_SOFTNESS == 1 ? 8 : 12;
@@ -142,17 +155,13 @@ float sampleSoftDirectionalShadow(sampler2D depthMap, vec4 clipPosition,
             blockers += 1.0;
         }
     }
-    if (blockers < 0.5) {
-        return 1.0;
-    }
-    float separation = shadowDepthToBlocks(max(receiver - blockerSum / blockers, 0.0));
+    float separation = blockers > 0.0
+        ? shadowDepthToBlocks(max(receiver - blockerSum / blockers, 0.0)) : 0.0;
     float radius = shadowFilterRadius(separation, distortion);
     float visibility = 0.0;
     for (int index = 0; index < filterSamples; index++) {
         vec2 offset = shadowDiskOffset(index, filterSamples) * radius;
-        vec2 sampleUv = shadowTexelCenter(uv.xy + offset);
-        float depth = texture(depthMap, sampleUv).r;
-        visibility += step(receiver + dot(gradient, sampleUv - uv.xy), depth);
+        visibility += stableDepthVisibility(depthMap, uv.xy + offset, receiver, uv.xy, gradient);
     }
     visibility /= float(filterSamples);
 #endif

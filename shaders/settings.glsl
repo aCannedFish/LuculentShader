@@ -494,7 +494,7 @@ const vec4 colortex9ClearColor = vec4(0.0, 0.0, 0.0, 0.0);
  * ==========================================================================*/
 
 // TAA 独立开关。画质预设不修改用户的抗锯齿选择。
-#define ENABLE_TAA 0 // [0 1]
+#define ENABLE_TAA 1 // [0 1]
 
 // 关闭 TAA 后使用的空间抗锯齿：关闭、快速 FXAA、质量 FXAA。
 #ifndef AA_MODE
@@ -503,7 +503,7 @@ const vec4 colortex9ClearColor = vec4(0.0, 0.0, 0.0, 0.0);
 
 // TAA 的历史权重与输出锐化；动态表面还会接受深度和颜色变化约束。
 #define TAA_HISTORY_WEIGHT 0.95 // [0.80 0.85 0.90 0.95]
-#define TAA_SHARPNESS 0.15 // [0.0 0.1 0.15 0.25 0.35]
+#define TAA_SHARPNESS 0.1 // [0.0 0.1 0.15 0.25 0.35]
 
 // 相机快门比例。0.5 对应约 180 度快门，半径以 1080p 像素计。
 #define ENABLE_MOTION_BLUR 0 // [0 1]
@@ -527,8 +527,8 @@ const vec4 colortex9ClearColor = vec4(0.0, 0.0, 0.0, 0.0);
 #define AUTO_EXPOSURE_SPEED 1.0 // [0.5 1.0 1.5 2.0]
 
 // 调色强度为零时保持基础色调映射；白平衡在线性 HDR 中执行。
-#define COLOR_GRADE 2 // [0 1 2]
-#define COLOR_GRADE_STRENGTH 0.5 // [0.0 0.25 0.5 0.75 1.0]
+#define COLOR_GRADE 3 // [0 1 2 3]
+#define COLOR_GRADE_STRENGTH 0.85 // [0.0 0.25 0.5 0.75 0.85 1.0]
 #define WHITE_BALANCE 0.0 // [-1.0 -0.5 0.0 0.5 1.0]
 
 // 只融合加载视距末端；Iris 1.21.11 同时使用原生区块渐入进度。
@@ -628,9 +628,11 @@ const vec4 colortex9ClearColor = vec4(0.0, 0.0, 0.0, 0.0);
 // 4 = 深度缓冲（越远越白）
 // 5 = 泛光缓冲
 // 6 = 视图空间坐标
-#define RT_FAST_LIGHTING 1 // [0 1]
 #define RT_OPTICS_STRIDE 3 // [1 2 3]
 const float voxelDistance = 50.0;
+const float shadowDistanceRenderMul = 32.0;
+// Subdivide the loader's two-block camera snap without increasing its map extent.
+const float shadowIntervalSize = 0.125;
 #define RT_VIEW 0 // [0 1 2]
 #ifndef DEBUG_VIEW
 #define DEBUG_VIEW 0 // [0 1 2 3 4 5 6]
