@@ -286,7 +286,7 @@ void main() {
     gNativePosition = (shadowModelViewInverse * modelViewMatrix * vec4(position, 1.0)).xyz
         + fract(cameraPosition);
     gTransparentTriangle = int(exitLayer);
-#if RT_OPTICS_STRIDE == 2
+#if RT_OPTICS_STRIDE > 1
     if (isEyeInWater == 1)
 #endif
         waterCaptureFace(nativeCentre, normalize(vCasterNormal), exitLayer);

@@ -6,7 +6,7 @@
 #include "/lib/transparent_pbr.glsl"
 #include "/lib/water_glass.glsl"
 
-#if RT_OPTICS_STRIDE == 2
+#if RT_OPTICS_STRIDE > 1
 #include "/lib/rt/transmission.glsl"
 #endif
 
@@ -27,7 +27,7 @@ void main() {
     }
     vec3 position = waterSurfacePosition(uv, surface.a);
     vec3 normal = waterInterfaceNormal(position, viewToAbsoluteWorld(position), surface.b);
-#if RT_OPTICS_STRIDE == 2
+#if RT_OPTICS_STRIDE > 1
     ivec2 anchor = rtWaterAnchor(colortex9, pixel);
     if (any(notEqual(anchor, pixel))) {
         // Tag skipped pixels for reconstruction before normal Fresnel mixing.

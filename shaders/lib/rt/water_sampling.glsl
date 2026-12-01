@@ -8,8 +8,8 @@ bool rtSameWater(vec4 a, vec4 b) {
 }
 
 ivec2 rtWaterAnchor(sampler2D geometry, ivec2 pixel) {
-#if RT_OPTICS_STRIDE == 2
-    ivec2 anchor = pixel & ~ivec2(1);
+#if RT_OPTICS_STRIDE > 1
+    ivec2 anchor = pixel / RT_OPTICS_STRIDE * RT_OPTICS_STRIDE;
     if (all(equal(anchor, pixel))) return pixel;
     if (rtSameWater(texelFetch(geometry, pixel, 0), texelFetch(geometry, anchor, 0))) return anchor;
 #endif
@@ -20,17 +20,17 @@ ivec2 rtWaterAnchor(sampler2D geometry, ivec2 pixel) {
 // that permitted skipping the ray always has positive reconstruction weight.
 vec3 rtReadMirror(sampler2D mirror, sampler2D geometry, ivec2 pixel) {
     vec4 centre = texelFetch(mirror, pixel, 0);
-#if RT_OPTICS_STRIDE == 2
+#if RT_OPTICS_STRIDE > 1
     if (centre.a <= 0.0) {
-        ivec2 lower = pixel & ~ivec2(1);
-        vec2 fraction = vec2(pixel - lower) * 0.5;
+        ivec2 lower = pixel / RT_OPTICS_STRIDE * RT_OPTICS_STRIDE;
+        vec2 fraction = vec2(pixel - lower) / float(RT_OPTICS_STRIDE);
         ivec2 last = textureSize(geometry, 0) - 1;
         vec4 surface = texelFetch(geometry, pixel, 0);
         vec3 sum = vec3(0.0);
         float total = 0.0;
         for (int i = 0; i < 4; ++i) {
             ivec2 corner = ivec2(i & 1, i >> 1);
-            ivec2 samplePixel = min(lower + corner * 2, last);
+            ivec2 samplePixel = min(lower + corner * RT_OPTICS_STRIDE, last);
             vec2 w = mix(1.0 - fraction, fraction, vec2(corner));
             float weight = w.x * w.y;
             if (weight <= 0.0 || !rtSameWater(surface, texelFetch(geometry, samplePixel, 0))) continue;

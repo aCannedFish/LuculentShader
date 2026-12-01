@@ -36,6 +36,12 @@ void main() {
     }
     bool dirty = !valid || signature != rtProbeSignatures[index];
     if (!dirty && ((index ^ frameCounter) & 15) != 0) return;
+    // Prioritise local changes while moving the volume. Newly exposed far
+    // probes fill over four frames, leaving their previous world keys invalid.
+    vec3 relativeProbe = vec3(key * 4) + 2.5 - cameraPosition;
+    bool moving = length(cameraPosition - previousCameraPosition) > 0.025;
+    if (dirty && moving && dot(relativeProbe, relativeProbe) > 100.0
+        && ((index ^ frameCounter) & 3) != 0) return;
     rtProbeSignatures[index] = signature;
     vec3 origin = vec3(key * 4) + 2.5 - floor(cameraPosition);
     vec3 relocation = vec3(0.0);

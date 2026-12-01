@@ -591,7 +591,7 @@ vec3 applyWaterReflection(vec3 color, vec2 uv, float normalVariance) {
 
     vec3 opticalNormal = waterInterfaceNormal(position, originWorld, surface.b);
     vec4 bed = texelFetch(colortex7, ivec2(gl_FragCoord.xy), 0);
-#if RT_OPTICS_STRIDE == 2
+#if RT_OPTICS_STRIDE > 1
     vec3 transmitted = bed.rgb;
     if (bed.a < 0.0) {
         ivec2 anchor = rtWaterAnchor(colortex9, ivec2(gl_FragCoord.xy));

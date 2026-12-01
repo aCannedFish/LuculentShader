@@ -3,7 +3,7 @@
 vec3 bslWaterReflectionBlur(vec2 uv, vec3 position) {
     ivec2 pixel = ivec2(gl_FragCoord.xy);
     vec3 centre = rtReadMirror(colortex15, colortex9, pixel);
-#if WATER_REFLECTION_MOTION_BLUR == 0 || ENABLE_MOTION_BLUR == 1 || RT_OPTICS_STRIDE == 2
+#if WATER_REFLECTION_MOTION_BLUR == 0 || ENABLE_MOTION_BLUR == 1 || RT_OPTICS_STRIDE > 1
     return centre;
 #else
     if (frameCounter < 2 || length(cameraPosition - previousCameraPosition) > 8.0) return centre;

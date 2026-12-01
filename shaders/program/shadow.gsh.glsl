@@ -208,7 +208,7 @@ void main() {
         && (shadowGlintTexture(gaux4) || shadowGlintTexture(colortex14))) return;
     rtCaptureTriangle();
     int entityTriangle = -1;
-#if RT_OPTICS_STRIDE == 2
+#if RT_OPTICS_STRIDE > 1
     if (isEyeInWater == 1)
 #endif
         entityTriangle = captureWaterEntityTriangle();
