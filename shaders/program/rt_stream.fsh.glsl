@@ -21,14 +21,22 @@ void main() {
     vec2 uv = (vec2(pixel) + 0.5) / vec2(viewWidth, viewHeight);
     vec3 origin = screenToView(uv, texelFetch(depthtex0, pixel, 0).r);
     vec3 delta = vec3(0.0);
-    float savedDepth = uintBitsToFloat(record.y);
-    if (abs(-origin.z - savedDepth) < max(0.008, savedDepth * 0.0002)) {
+    // Polished translucent solids carry a roughness alongside their linear
+    // depth. Water keeps its original full-precision interface depth.
+    bool solid = (record.y & 0x80000000u) != 0u;
+    vec2 material = unpackHalf2x16(record.y & 0x7fffffffu);
+    float savedDepth = solid ? material.x : uintBitsToFloat(record.y);
+    if (abs(-origin.z - savedDepth) < max(0.008, savedDepth * (solid ? 0.0007 : 0.0002))) {
         vec3 normal = decodeNormal(unpackUnorm2x16(record.x));
         vec3 direction = normalize(reflect(normalize(origin), normal));
         vec3 ray = normalize(mat3(gbufferModelViewInverse) * direction);
         vec3 start = (gbufferModelViewInverse * vec4(origin, 1.0)).xyz + fract(cameraPosition) + ray * 0.02;
         RtHit hit;
         if (rtFirstHit(start, ray, 72.0, hit) == RT_HIT) {
+            float footprint = (length(origin) + hit.distance) * 2.0
+                * abs(gbufferProjectionInverse[1][1]) / max(viewHeight, 1.0);
+            if (solid) footprint += hit.distance * material.y * material.y;
+            rtFilterMirrorTexel(hit, ray, footprint);
             vec3 pos;
             vec3 outgoing = rtMirrorLighting(start, ray, hit, shadowtex0, pos);
             if (isEyeInWater == 0)

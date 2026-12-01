@@ -9,6 +9,7 @@
 float bslWaterWaveNoise(vec2 position) {
     vec2 cell = floor(position);
     vec2 inside = fract(position);
+    inside = inside * inside * (3.0 - 2.0 * inside);
     float a = waterNoiseHash(mod(cell, 256.0));
     float b = waterNoiseHash(mod(cell + vec2(1.0, 0.0), 256.0));
     float c = waterNoiseHash(mod(cell + vec2(0.0, 1.0), 256.0));
@@ -16,7 +17,7 @@ float bslWaterWaveNoise(vec2 position) {
     return mix(mix(a, b, inside.x), mix(c, d, inside.x), inside.y);
 }
 
-float bslWaterWaveBands(vec2 position, float height, float time, bool distant) {
+float bslWaterWaveBands(vec2 position, float height, float time, bool distant, float footprint) {
     const float frequency[5] = float[5](1.1, 1.5, 2.5, 5.0, 8.0);
     const float amplitude[5] = float[5](1.0, 0.8, -0.6, 0.4, -0.2);
     float value = 0.0;
@@ -26,16 +27,17 @@ float bslWaterWaveBands(vec2 position, float height, float time, bool distant) {
         float heightDirection = band == 2 || band == 4 ? 1.0 : -1.0;
         vec2 offset = vec2(direction * time * (distant ? 1.0 : 0.5)
             + heightDirection * height * (distant ? 0.1 : 0.2));
-        value += amplitude[band] * bslWaterWaveNoise((position + offset) * (rate * 0.25) - 0.5);
+        float response = 1.0 - smoothstep(0.24, 0.72, footprint * rate * 0.25);
+        value += amplitude[band] * response * bslWaterWaveNoise((position + offset) * (rate * 0.25) - 0.5);
     }
     return value * (distant ? 4.0 : 1.0);
 }
 
-float bslWaterWaveHeight(vec2 position, float height, float time, float distance) {
+float bslWaterWaveHeight(vec2 position, float height, float time, float distance, float footprint) {
     float blend = clamp(distance / 64.0 - 0.125, 0.0, 1.0);
     float value = 0.0;
-    if (blend < 1.0) value += bslWaterWaveBands(position, height, time, false) * (1.0 - blend);
-    if (blend > 0.0) value += bslWaterWaveBands(position, height, time, true) * blend;
+    if (blend < 1.0) value += bslWaterWaveBands(position, height, time, false, footprint) * (1.0 - blend);
+    if (blend > 0.0) value += bslWaterWaveBands(position, height, time, true, footprint) * blend;
     return value;
 }
 
@@ -52,13 +54,18 @@ vec3 bslWaterReflectionNormal(vec3 viewPosition, vec3 world, vec3 baseWorld) {
     vec2 position = vec2(dot(world, tangent), dot(world, bitangent));
     float height = dot(world, base);
     float distance = length(viewPosition);
-    float delta = 0.1 * (1.0 + 0.015 * distance);
+    // Project one optical sample onto the water plane. At grazing angles
+    // the long axis of its footprint spans several of the finest wave bands.
+    float facing = abs(dot(mat3(gbufferModelView) * base, -normalize(viewPosition)));
+    float footprint = -viewPosition.z * 2.0 * abs(gbufferProjectionInverse[1][1])
+        / max(viewHeight * facing, 1.0) * float(RT_OPTICS_STRIDE);
+    float delta = max(0.1 * (1.0 + 0.015 * distance), footprint * 0.5);
     vec2 slope = vec2(
-        bslWaterWaveHeight(position + vec2(delta, 0.0), height, frameTimeCounter, distance)
-            - bslWaterWaveHeight(position - vec2(delta, 0.0), height, frameTimeCounter, distance),
-        bslWaterWaveHeight(position + vec2(0.0, delta), height, frameTimeCounter, distance)
-            - bslWaterWaveHeight(position - vec2(0.0, delta), height, frameTimeCounter, distance)) / delta;
-    float facing = dot(mat3(gbufferModelView) * base, -normalize(viewPosition));
+        bslWaterWaveHeight(position + vec2(delta, 0.0), height, frameTimeCounter, distance, footprint)
+            - bslWaterWaveHeight(position - vec2(delta, 0.0), height, frameTimeCounter, distance, footprint),
+        bslWaterWaveHeight(position + vec2(0.0, delta), height, frameTimeCounter, distance, footprint)
+            - bslWaterWaveHeight(position - vec2(0.0, delta), height, frameTimeCounter, distance, footprint)) / delta;
+    facing = dot(mat3(gbufferModelView) * base, -normalize(viewPosition));
     slope *= pow(max(distance, 4.0), -0.25) * clamp(facing * 4.0, 0.0, 1.0);
     float strength = 0.03 * WATER_WAVE_STRENGTH / 1.5;
     vec3 normal = tangent * slope.x * strength + bitangent * slope.y * strength

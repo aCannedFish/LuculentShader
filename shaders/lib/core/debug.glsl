@@ -54,7 +54,7 @@ vec3 applyDebugView(vec3 color, vec2 screenCoord) {
 
     #elif DEBUG_VIEW == 5
         // 泛光缓冲
-        return texture(colortex3, bloomUv(screenCoord)).rgb;
+        return postBloomSample(colortex3, screenCoord * bloomSize(), postBloomRect(0));
 
     #elif DEBUG_VIEW == 6
         // 由深度还原视图空间坐标，可视化 xyz。

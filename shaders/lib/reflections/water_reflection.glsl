@@ -594,8 +594,7 @@ vec3 applyWaterReflection(vec3 color, vec2 uv, float normalVariance) {
 #if RT_OPTICS_STRIDE > 1
     vec3 transmitted = bed.rgb;
     if (bed.a < 0.0) {
-        ivec2 anchor = rtWaterAnchor(colortex9, ivec2(gl_FragCoord.xy));
-        transmitted = texelFetch(colortex7, anchor, 0).rgb;
+        transmitted = rtReadOptics(colortex7, colortex9, ivec2(gl_FragCoord.xy), true);
     }
 #else
     float lod = distantWaterBlend(position);

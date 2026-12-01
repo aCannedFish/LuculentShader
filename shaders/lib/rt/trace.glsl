@@ -11,6 +11,8 @@ const int RT_HIT = 1;
 const int RT_UNKNOWN = 2;
 const int RT_INCOMPLETE = 3;
 struct RtHit {
+    uint triangle;
+    vec2 atlasUv;
     float distance;
     vec3 normal;
     vec3 albedo;
@@ -42,13 +44,39 @@ bool rtIntersect(uint id, vec3 origin, vec3 ray, float low, inout RtHit hit) {
             + unpackUnorm2x16(tri.uvB) * u + unpackUnorm2x16(tri.uvC) * v;
         colour *= textureLod(rtBlockAtlas, uv, 0.0);
         if (colour.a < 0.1) return false;
+        hit.atlasUv = uv;
     }
+    hit.triangle = id;
     hit.distance = distance;
     hit.normal = normalize(cross(tri.ab, tri.ac)) * sign(det);
     hit.albedo = pow(max(colour.rgb, vec3(0.0)), vec3(2.2));
     hit.light = unpackUnorm4x8(tri.lighting).rgb;
     hit.glass = (tri.flags & 2u) != 0u;
     return true;
+}
+
+// Convert a world-space ray footprint to atlas texels using the hit triangle's
+// UV gradients. Native alpha and geometry remain those of the actual first hit.
+void rtFilterMirrorTexel(inout RtHit hit, vec3 ray, float footprint) {
+    RtTriangle tri = rtTriangles[hit.triangle];
+    if ((tri.flags & 1u) != 0u) return;
+    vec2 atlas = vec2(textureSize(rtBlockAtlas, 0));
+    vec2 a = unpackUnorm2x16(tri.uvA) * atlas;
+    vec2 db = unpackUnorm2x16(tri.uvB) * atlas - a;
+    vec2 dc = unpackUnorm2x16(tri.uvC) * atlas - a;
+    float area = max(length(cross(tri.ab, tri.ac)), 0.000001);
+    float density = max(length(tri.ac * db.x - tri.ab * dc.x),
+        length(tri.ac * db.y - tri.ab * dc.y)) / area;
+    vec2 span = max(max(db, dc), vec2(0.0)) - min(min(db, dc), vec2(0.0));
+    float safeWidth = max(1.0, min(span.x, span.y) * 0.5);
+    float width = footprint * density / max(abs(dot(ray, hit.normal)), 0.12);
+    float lod = log2(clamp(width, 1.0, safeWidth));
+    if (lod <= 0.01) return;
+    vec4 sampleValue = textureLod(rtBlockAtlas, hit.atlasUv, lod);
+    if (sampleValue.a > 0.1) {
+        vec3 rgb = unpackUnorm4x8(tri.tint).rgb * sampleValue.rgb;
+        hit.albedo = pow(max(rgb, vec3(0.0)), vec3(2.2));
+    }
 }
 
 // Two-block DDA visits bins in increasing distance. An incomplete list or a

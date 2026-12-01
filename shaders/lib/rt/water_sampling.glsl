@@ -18,10 +18,10 @@ ivec2 rtWaterAnchor(sampler2D geometry, ivec2 pixel) {
 
 // Interpolate only traced neighbours on a matching surface. The representative
 // that permitted skipping the ray always has positive reconstruction weight.
-vec3 rtReadMirror(sampler2D mirror, sampler2D geometry, ivec2 pixel) {
+vec3 rtReadOptics(sampler2D mirror, sampler2D geometry, ivec2 pixel, bool transmission) {
     vec4 centre = texelFetch(mirror, pixel, 0);
 #if RT_OPTICS_STRIDE > 1
-    if (centre.a <= 0.0) {
+    if (transmission ? centre.a < 0.0 : centre.a <= 0.0) {
         ivec2 lower = pixel / RT_OPTICS_STRIDE * RT_OPTICS_STRIDE;
         vec2 fraction = vec2(pixel - lower) / float(RT_OPTICS_STRIDE);
         ivec2 last = textureSize(geometry, 0) - 1;
@@ -35,12 +35,19 @@ vec3 rtReadMirror(sampler2D mirror, sampler2D geometry, ivec2 pixel) {
             float weight = w.x * w.y;
             if (weight <= 0.0 || !rtSameWater(surface, texelFetch(geometry, samplePixel, 0))) continue;
             vec4 sampleValue = texelFetch(mirror, samplePixel, 0);
-            sum += sampleValue.rgb * weight * sampleValue.a;
-            total += weight * sampleValue.a;
+            bool valid = transmission ? sampleValue.a >= 0.0 : sampleValue.a > 0.0;
+            if (valid) {
+                sum += sampleValue.rgb * weight;
+                total += weight;
+            }
         }
         if (total > 0.0) return sum / total;
     }
 #endif
     return centre.rgb;
+}
+
+vec3 rtReadMirror(sampler2D mirror, sampler2D geometry, ivec2 pixel) {
+    return rtReadOptics(mirror, geometry, pixel, false);
 }
 #endif

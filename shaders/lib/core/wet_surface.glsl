@@ -20,9 +20,10 @@
 #include "/lib/weather/rain_ripples.glsl"
 
 vec2 wetGroundCoverage(vec3 relative, vec3 normalWorld, float skyLight,
-                      float kind, float footprint) {
+                      float porosity, float footprint) {
     float wet = weatherGroundWetness() * RAIN_PUDDLES_STRENGTH * float(ENABLE_RAIN_PUDDLES);
-    if (wet <= 0.001 || normalWorld.y <= 0.96 || (kind > 0.5 && kind < 5.5) || kind > 9.5) {
+    wet *= smoothstep(0.86, 0.98, normalWorld.y);
+    if (wet <= 0.001) {
         return vec2(0.0);
     }
     float exposure = smoothstep(0.95, 0.995, lightmapLevel(skyLight));
@@ -42,7 +43,8 @@ vec2 wetGroundCoverage(vec3 relative, vec3 normalWorld, float skyLight,
     float threshold = mix(0.86, 0.53, wet);
     float edge = 0.035 + min(footprint * 0.15, 0.12);
     float puddle = smoothstep(threshold - edge, threshold + edge, height) * wet * exposure;
-    return vec2(wet * exposure, puddle);
+    // Porous substrates retain moisture but show less standing surface water.
+    return vec2(wet * exposure, puddle * (1.0 - 0.82 * porosity));
 }
 
 // 积水中的轻微风雨扰动，雨停后逐渐平静；像素无法分辨的短波平滑消退。

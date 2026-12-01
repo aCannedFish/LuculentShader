@@ -78,29 +78,63 @@ float screenAmbientVisibility(vec2 uv, float depth) {
         return 1.0;
     }
     vec3 normal = aoGeometricNormal(center, position);
+    // A 4x4 tile stratifies 16 rotations and radial phases. The dense resolve
+    // covers one full tile at every receiver, cancelling the sampling lattice.
+    const int phases[16] = int[16](0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5);
+    float phase = (float(phases[(center.x & 3) + 4 * (center.y & 3)]) + 0.5) / 16.0;
+    float rotation = 6.283185307 * phase;
     float sum = 0.0;
     for (int i = 0; i < samples; ++i) {
-        float angle = float(i) * 2.39996323;
-        float ring = sqrt((float(i) + 0.5) / float(samples));
-        vec2 sampleUv = centerUv + vec2(cos(angle), sin(angle)) * ring * projectedRadius;
-        if (any(lessThan(sampleUv, vec2(0.0))) || any(greaterThanEqual(sampleUv, vec2(1.0)))) {
-            continue;
-        }
+        float u = (float(i) + 0.12 + 0.76 * fract(phase * 5.0)) / float(samples);
+        float angle = float(i) * 2.39996323 + rotation;
+        vec2 sampleUv = centerUv + vec2(cos(angle), sin(angle)) * sqrt(u) * projectedRadius;
+        if (any(lessThan(sampleUv, vec2(0.0))) || any(greaterThanEqual(sampleUv, vec2(1.0)))) continue;
         ivec2 pixel = ivec2(sampleUv * size);
         float sampleDepth = texelFetch(depthtex2, pixel, 0).r;
-        if (sampleDepth >= 0.999999) {
-            continue;
-        }
-        vec3 samplePosition = screenToView((vec2(pixel) + 0.5) / size, sampleDepth);
-        vec3 offset = samplePosition - position;
-        float squared = dot(offset, offset);
-        float falloff = max(1.0 - squared / (radius * radius), 0.0);
-        float horizon = max(dot(normal, offset) - radius * 0.02, 0.0)
-            * inversesqrt(max(squared, 0.000001));
-        sum += horizon * falloff * falloff;
+        if (sampleDepth >= 0.999999) continue;
+        vec3 point = screenToView((vec2(pixel) + 0.5) / size, sampleDepth);
+        vec3 delta = point - position;
+        float separation = length(delta);
+        float proximity = 1.0 - smoothstep(radius * 0.08, radius, separation);
+        float thickness = 1.0 - smoothstep(radius * 0.27, radius * 0.85, abs(delta.z));
+        float cosine = dot(normal, delta) / max(separation, 0.0001);
+        sum += smoothstep(0.03, 0.92, cosine) * proximity * thickness;
     }
-    float obscurance = min(sum * (3.0 / float(samples)) * SSAO_STRENGTH, 0.85);
-    return 1.0 - obscurance * fade;
+    float visibility = exp2(-2.9 * SSAO_STRENGTH * sum / float(samples));
+    return mix(1.0, visibility, fade);
+}
+
+// The prepass stores 1 + visibility in C4 alpha. Zero denotes missing geometry.
+// A plane-distance filter smooths the finite sampling pattern without darkening
+// sky, hands, distant receivers or the opposite side of a depth discontinuity.
+float resolveAmbientVisibility(ivec2 centre, float depth, vec3 normal, float centreValue) {
+    ivec2 size = textureSize(depthtex2, 0);
+    vec3 position = screenToView((vec2(centre) + 0.5) / vec2(size), depth);
+    float scale = max(0.012, -position.z * 3.0 * abs(gbufferProjectionInverse[1][1]) / float(size.y));
+    if (centreValue >= 0.99998) {
+        bool needsFilter = false;
+        for (int j = 0; j < 4; ++j) {
+            ivec2 group = centre - 1 + 2 * ivec2(j & 1, j >> 1);
+            vec4 values = textureGather(colortex4, vec2(group) / vec2(size), 3);
+            needsFilter = needsFilter || any(lessThan(abs(values - 1.5), vec4(0.49997)));
+        }
+        if (!needsFilter) return 1.0;
+    }
+    float sum = 0.0;
+    float weights = 0.0;
+    for (int y = -2; y < 2; ++y) {
+        for (int x = -2; x < 2; ++x) {
+            ivec2 tap = clamp(centre + ivec2(x, y), ivec2(0), size - 1);
+            float encoded = texelFetch(colortex4, tap, 0).a;
+            if (encoded < 1.0) continue;
+            vec3 delta = aoViewPosition(tap) - position;
+            float weight = 1.0 - smoothstep(scale, scale * 3.0, abs(dot(normal, delta)));
+            weight *= 1.0 - smoothstep(0.12 + scale * 3.0, 0.5 + scale * 8.0, abs(delta.z));
+            sum += (encoded - 1.0) * weight;
+            weights += weight;
+        }
+    }
+    return weights > 0.0 ? sum / weights : centreValue;
 }
 #endif
 #endif

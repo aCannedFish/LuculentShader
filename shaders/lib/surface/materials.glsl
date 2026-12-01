@@ -29,6 +29,16 @@ vec3 materialEnvironmentWeight(SurfaceMaterial m, float cosine) {
     return clamp(m.f0 * integrated.x + integrated.y, vec3(0.0), vec3(1.0));
 }
 
+// Keep analytic highlights broad, while the environment lobe follows the
+// resource's actual polish. A very smooth dielectric approaches Fresnel at
+// grazing incidence; diffuse and transmitted energy use the same interface.
+vec3 materialSurfaceWeight(SurfaceMaterial directMaterial, float roughness, float cosine) {
+    SurfaceMaterial environment = directMaterial;
+    environment.roughness = mix(roughness, directMaterial.roughness, smoothstep(0.18, 0.46, roughness));
+    vec3 integrated = materialEnvironmentWeight(environment, cosine);
+    return mix(materialFresnel(environment.f0, cosine), integrated, smoothstep(0.04, 0.18, roughness));
+}
+
 // A shading normal may reflect below the actual surface at a grazing angle.
 // Smith masking removes that impossible lobe; its energy remains in the
 // diffuse/transmitted branch instead of reading an unrelated sky direction.

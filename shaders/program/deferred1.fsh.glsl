@@ -29,6 +29,7 @@ uniform sampler2D colortex1;
  */
 #include "/lib/core/wet_surface.glsl"
 #include "/lib/reflections/puddle_reflection.glsl"
+#include "/lib/reflections/solid_gloss.glsl"
 
 uniform sampler2D colortex0;
 uniform sampler2D colortex2;
@@ -54,7 +55,10 @@ void main() {
     vec4 indirect = texelFetch(colortex4, ivec2(gl_FragCoord.xy), 0);
     if (preHandDepth < 0.999999 && indirect.a > 0.5
         && any(greaterThan(indirect.rgb, vec3(0.00001)))) {
-        ambientVisibility = screenAmbientVisibility(uv, preHandDepth);
+        vec3 receiverNormal = viewmodel ? aoGeometricNormal(ivec2(gl_FragCoord.xy), screenToView(uv, preHandDepth))
+            : decodeNormal(texelFetch(colortex1, ivec2(gl_FragCoord.xy), 0).rg);
+        ambientVisibility = resolveAmbientVisibility(ivec2(gl_FragCoord.xy), preHandDepth,
+            receiverNormal, max(0.0, indirect.a - 1.0));
         worldSource.rgb = applyAmbientOcclusion(worldSource.rgb, indirect.rgb, ambientVisibility);
         if (!viewmodel) {
             opaque.rgb = applyAmbientOcclusion(opaque.rgb, indirect.rgb, ambientVisibility);
@@ -94,7 +98,33 @@ void main() {
     bool billboard = !viewmodel && abs(texture(colortex1, uv).a - MAT_BILLBOARD) < 0.002;
     if (billboard && preHandDepth < 0.999999) reflectionSource.a = 1.5;
     vec3 color = fillSkyBackground(opaque.rgb, uv, depth);
-    // 方块只保留漫反射/粗糙Glossy，场景辐射仍单独发布给水面使用。
+    vec3 drySpecularDelta = vec3(0.0);
+#if ENABLE_MATERIAL_REFLECTIONS == 1
+    // C14 contains LabPBR F0 and perceptual roughness for native terrain.
+    if (!viewmodel && depth < 0.999999 && sourceTag >= 8.0 && sourceTag < 16.0) {
+        vec4 physical = texelFetch(colortex14, ivec2(gl_FragCoord.xy), 0);
+        float amount = solidGlossAmount(physical.a);
+        if (amount > 0.0 && max(physical.r, max(physical.g, physical.b)) > 0.0) {
+            vec3 position = screenToView(uv, depth);
+            vec3 normal = decodeNormal(texelFetch(colortex1, ivec2(gl_FragCoord.xy), 0).rg);
+            vec2 lm = texelFetch(colortex2, ivec2(gl_FragCoord.xy), 0).rg;
+            vec3 worldNormal = normalize(mat3(gbufferModelViewInverse) * normal);
+            SurfaceMaterial material;
+            material.f0 = physical.rgb;
+            material.roughness = max(physical.a, MATERIAL_GLOSS_ROUGHNESS);
+            material.metallic = max(0.0, texelFetch(colortex2, ivec2(gl_FragCoord.xy), 0).a);
+            vec3 weight = materialSurfaceWeight(material, physical.a, dot(normal, normalize(-position)))
+                * amount * MATERIAL_REFLECTION_STRENGTH;
+            vec3 environment = materialAmbientEnvironment(worldNormal, lm) * ambientVisibility;
+            float confidence;
+            vec3 delta = solidGlossCorrection(colortex15, depthtex2, position, normal, physical.a,
+                weight, environment, confidence) * (1.0 - getFogFactor(length(position)));
+            drySpecularDelta = delta;
+            color += delta;
+            reflectionSource.rgb += delta;
+        }
+    }
+#endif
     bool wetActive = ENABLE_RAIN_PUDDLES == 1 && weatherGroundWetness() * RAIN_PUDDLES_STRENGTH > 0.001;
     vec3 relative = vec3(0.0);
     float footprint = 0.0;
@@ -108,9 +138,11 @@ void main() {
             vec3 normal = decodeNormal(geometry.rg);
             vec3 worldNormal = normalize(mat3(gbufferModelViewInverse) * normal);
             vec4 physical = texture(colortex14, uv);
-            float metallic = texture(colortex2, uv).a;
-            vec2 wet = wetGroundCoverage(relative, worldNormal, geometry.b, metallic, footprint);
-            color *= 1.0 - wet.x * 0.12 - wet.y * 0.18;
+            float surfaceCode = texelFetch(colortex2, ivec2(gl_FragCoord.xy), 0).a;
+            float metallic = max(surfaceCode, 0.0);
+            float porosity = clamp(-surfaceCode, 0.0, 1.0);
+            vec2 wet = wetGroundCoverage(relative, worldNormal, geometry.b, porosity, footprint);
+            color *= 1.0 - wet.x * mix(0.12, 0.24, porosity) - wet.y * 0.18;
             if (wet.y > 0.015 && PUDDLE_REFLECTION_STRENGTH > 0.0) {
                 vec3 position = screenToView(uv, depth);
                 vec3 view = normalize(-position);
@@ -120,7 +152,7 @@ void main() {
                 original.roughness = max(physical.a, MATERIAL_GLOSS_ROUGHNESS);
                 original.metallic = metallic;
                 vec3 oldEnvironment = materialAmbientEnvironment(worldNormal, lightmap)
-                    * materialEnvironmentWeight(original, dot(normal, view)) * MATERIAL_REFLECTION_STRENGTH;
+                    * materialSurfaceWeight(original, physical.a, dot(normal, view)) * MATERIAL_REFLECTION_STRENGTH;
                 oldEnvironment *= float(ENABLE_MATERIAL_REFLECTIONS);
                 oldEnvironment *= ambientVisibility;
                 SurfaceMaterial coating;
@@ -134,7 +166,7 @@ void main() {
                 vec3 tangent = mat3(gbufferModelView) * vec3(1.0, 0.0, 0.0);
                 vec3 direct = materialDirectSpecular(coating, wetNormal, position, lightmap, vec3(1.0))
                     + pbrLocalGloss(coating, wetNormal, tangent, position, 0.0);
-                vec3 substrate = max(color - oldEnvironment, vec3(0.0));
+                vec3 substrate = max(color - max(oldEnvironment + drySpecularDelta, vec3(0.0)), vec3(0.0));
                 vec3 coated = substrate * (1.0 - fresnel) + mirror * fresnel + direct;
                 float coatingWeight = wet.y * PUDDLE_REFLECTION_STRENGTH
                     * (1.0 - getFogFactor(length(position)));
@@ -181,4 +213,3 @@ void main() {
     fullOut3 = texture(colortex2, uv);
 #endif
 }
-

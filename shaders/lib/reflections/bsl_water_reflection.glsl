@@ -38,6 +38,13 @@ vec4 traceBslScreenOnly(sampler2D scene, sampler2D depths, vec3 origin, vec3 nor
             refinements++;
             if (refinements == 4) {
                 vec4 colour = textureLod(scene, sourceUv, 0.0);
+#ifdef RT_WATER_COLOUR_MIPS
+                // Keep the geometry tag and the intersection at full resolution.
+                // Only radiance is filtered to the projected ray footprint.
+                float footprint = float(RT_OPTICS_STRIDE) * (length(origin) + length(receiver - origin))
+                    / max(-receiver.z, near);
+                colour.rgb = textureLod(scene, sourceUv, clamp(log2(max(footprint, 1.0)), 0.0, 4.0)).rgb;
+#endif
                 // C6 encodes an observed axis-aligned opaque receiver in
                 // this interval. Cutouts, sprites and actors may end at the
                 // viewport and cannot establish an off-screen continuation.
@@ -62,8 +69,8 @@ vec4 traceBslScreenOnly(sampler2D scene, sampler2D depths, vec3 origin, vec3 nor
 
 // Resolve any missing screen coverage against the submitted world geometry.
 // The caller applies air scattering from the reflected surface to the water.
-vec4 traceBslWaterReflection(sampler2D scene, sampler2D depths, vec3 origin, vec3 normal,
-                             out vec3 receiver) {
+vec4 traceGlossyWorld(sampler2D scene, sampler2D depths, vec3 origin, vec3 normal,
+                     float angularWidth, out vec3 receiver) {
     vec4 screen = vec4(0.0);
     receiver = origin;
 #if RT_VIEW != 2
@@ -83,11 +90,17 @@ vec4 traceBslWaterReflection(sampler2D scene, sampler2D depths, vec3 origin, vec
         return vec4(mix(nearby, screen.rgb, screen.a), 1.0);
     }
     if (state != RT_HIT) return screen;
+    float cone = 2.0 * abs(gbufferProjectionInverse[1][1]) / max(viewHeight, 1.0);
+    rtFilterMirrorTexel(hit, ray, (length(origin) + hit.distance) * cone * float(RT_OPTICS_STRIDE) + hit.distance * angularWidth);
     vec3 pos;
     vec3 colour = rtMirrorLighting(start, ray, hit, shadowtex0, pos);
     vec3 worldReceiver = (gbufferModelView * vec4(pos - fract(cameraPosition), 1.0)).xyz;
     receiver = mix(worldReceiver, receiver, screen.a);
     return vec4(mix(colour, screen.rgb, screen.a), 1.0);
+}
+
+vec4 traceBslWaterReflection(sampler2D scene, sampler2D depths, vec3 origin, vec3 normal, out vec3 receiver) {
+    return traceGlossyWorld(scene, depths, origin, normal, 0.0, receiver);
 }
 
 // Callers that do not need the reflected air segment retain the original API.

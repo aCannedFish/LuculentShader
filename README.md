@@ -2,6 +2,13 @@
 
 Luculent RT 是 Luculent 0.4.0 的独立 Iris 光影包。主画面采用游戏原生几何光栅化，局部光遮挡、漫反射反弹和屏幕外倒影使用 GLSL 世界空间软件光线追踪。开发和验收平台为 Minecraft Java 1.21.11、Fabric、Iris 1.10.8、Sodium 0.8.14。
 
+## 材质细节
+
+配套资源包为 `Luculent-Materials-Surface-01.zip`。在资源包菜单中启用，并放在旧版 Luculent Materials 上方。资源包包含 371 张原版方块纹理对应的 LabPBR 1.3 法线和材质贴图，颜色来自游戏。冰、浮冰和蓝冰使用不同的平滑度与微表面起伏。石材抛光、铜的氧化、木纹、羊毛与釉面的参数分别编写。
+
+平滑表面按 Fresnel 和粗糙度混合附近景物与环境光。哑光表面保留宽高光。雨天的孔隙度控制吸湿变暗和积水覆盖，薄叶的透光强度也可由资源包调整。
+RT 水面根据像素覆盖范围滤去无法分辨的波纹，屏内倒影与屏外三角形使用相应纹理细节层级。
+
 ## 安装
 
 将包含 `shaders/` 的目录命名为 `Luculent-RT`，放到当前实例的 `shaderpacks/` 中，在 Iris 菜单中选择它。Luculent 和 Luculent RT 可以并列安装，各自保存设置。普通原版纹理可直接使用，也可以独立启用 LabPBR 1.3 资源包。默认后处理继承 Luculent 的 Fabric 风格，包括自动曝光、ACES、Bloom 和 FXAA。

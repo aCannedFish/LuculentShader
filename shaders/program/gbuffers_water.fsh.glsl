@@ -108,6 +108,7 @@ layout(binding=12) uniform sampler2D depthtex2;
 #define RT_STREAM_FORWARD
 #include "/lib/reflections/bsl_water_reflection.glsl"
 layout(rgba32ui) uniform writeonly uimage2D rtStreamImage;
+#include "/lib/reflections/solid_gloss.glsl"
 #include "/lib/reflections/bsl_water_surface.glsl"
 #include "/lib/water_interface_ray.glsl"
 #include "/lib/water_sheet.glsl"
@@ -299,6 +300,27 @@ void main() {
         vec4 layer = transparentPbrLayer(pbr, normalView, tangent, vViewPos, view, lmCoord, shadow, albedo.a);
         color = layer.rgb;
         albedo.a = layer.a;
+#if ENABLE_MATERIAL_REFLECTIONS == 1
+        float roughness = sqrt(max(pbr.roughness, 0.0));
+        float amount = solidGlossAmount(roughness);
+        if (glass && amount > 0.0 && layer.a > 0.001) {
+            SurfaceMaterial material = pbrBrdfMaterial(pbr);
+            vec3 worldNormal = normalize(mat3(gbufferModelViewInverse) * normalView);
+            vec3 environment = materialAmbientEnvironment(worldNormal, lmCoord);
+            vec3 weight = materialSurfaceWeight(material, roughness, dot(normalView, view))
+                * MATERIAL_REFLECTION_STRENGTH * amount;
+            float confidence;
+            float fog = getFogFactor(length(vViewPos));
+            color += solidGlossCorrection(colortex6, depthtex2, vViewPos, normalView, roughness,
+                weight, environment, confidence) * (1.0 - fog) / layer.a;
+            float missing = max(weight.r, max(weight.g, weight.b)) * (1.0 - confidence) * (1.0 - fog);
+            if (missing > 0.001 && pbr.metallic < 0.5) {
+                imageStore(rtStreamImage, ivec2(gl_FragCoord.xy),
+                    uvec4(packUnorm2x16(encodeNormal(normalView)), (0x80000000u | packHalf2x16(vec2(-vViewPos.z, roughness))),
+                        packHalf2x16(environment.rg), packHalf2x16(vec2(environment.b, missing))));
+            }
+        }
+#endif
     }
 
     // 光学密度保存在 colortex7，低 alpha 不能让加载器丢掉水面几何数据。
