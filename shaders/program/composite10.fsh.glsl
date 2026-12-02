@@ -24,8 +24,6 @@ void main() {
         fullOut0 = vec4(0.0);
         return;
     }
-    vec3 position = waterSurfacePosition(uv, surface.a);
-    vec3 normal = waterInterfaceNormal(position, viewToAbsoluteWorld(position), surface.b);
 #if RT_OPTICS_STRIDE > 1
     ivec2 anchor = rtWaterAnchor(colortex9, pixel);
     if (any(notEqual(anchor, pixel))) {
@@ -34,5 +32,7 @@ void main() {
         return;
     }
 #endif
+    vec3 position = waterSurfacePosition(uv, surface.a);
+    vec3 normal = waterInterfaceNormal(position, viewToAbsoluteWorld(position), surface.b);
     fullOut0 = vec4(rtWaterBed(uv, position, normal, texelFetch(colortex7, pixel, 0).rgb), 0.0);
 }

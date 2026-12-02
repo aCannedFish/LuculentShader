@@ -6,39 +6,72 @@
 #define LUCULENT_BSL_WATER_SURFACE
 #include "/lib/water/wave_noise.glsl"
 
-float bslWaterWaveNoise(vec2 position) {
-    vec2 cell = floor(position);
-    vec2 inside = fract(position);
-    inside = inside * inside * (3.0 - 2.0 * inside);
-    float a = waterNoiseHash(mod(cell, 256.0));
-    float b = waterNoiseHash(mod(cell + vec2(1.0, 0.0), 256.0));
-    float c = waterNoiseHash(mod(cell + vec2(0.0, 1.0), 256.0));
-    float d = waterNoiseHash(mod(cell + vec2(1.0), 256.0));
-    return mix(mix(a, b, inside.x), mix(c, d, inside.x), inside.y);
+// A centered slope uses four displaced noise queries. When the endpoints
+// are in one lattice cell they can share its original corner values.
+vec4 bslWaveCell(vec2 cell) {
+    return vec4(waterNoiseHash(mod(cell, 256.0)),
+        waterNoiseHash(mod(cell + vec2(1.0, 0.0), 256.0)),
+        waterNoiseHash(mod(cell + vec2(0.0, 1.0), 256.0)),
+        waterNoiseHash(mod(cell + vec2(1.0, 1.0), 256.0)));
+}
+vec2 bslWaveCoordinates(vec2 point) {
+    vec2 f = fract(point);
+    return f * f * (3.0 - 2.0 * f);
+}
+float bslWaveInCell(vec4 corners, vec2 response) {
+    return mix(mix(corners.x, corners.y, response.x),
+               mix(corners.z, corners.w, response.x), response.y);
+}
+float bslWaveLookup(vec2 point) {
+    return bslWaveInCell(bslWaveCell(floor(point)), bslWaveCoordinates(point));
 }
 
-float bslWaterWaveBands(vec2 position, float height, float time, bool distant, float footprint) {
+vec2 bslWaterBandDifference(vec2 position, float stepWidth, float height, float time,
+                            bool distant, float footprint) {
     const float frequency[5] = float[5](1.1, 1.5, 2.5, 5.0, 8.0);
     const float amplitude[5] = float[5](1.0, 0.8, -0.6, 0.4, -0.2);
-    float value = 0.0;
+    vec2 difference = vec2(0.0);
     for (int band = 0; band < 5; ++band) {
         float rate = distant ? (band == 4 ? 2.0 : frequency[band] * 0.2) : frequency[band];
+        float scale = rate * 0.25;
+        float response = 1.0 - smoothstep(0.24, 0.72, footprint * scale);
+        if (response <= 0.0) continue;
         float direction = (band & 1) == 0 ? 1.0 : -1.0;
         float heightDirection = band == 2 || band == 4 ? 1.0 : -1.0;
         vec2 offset = vec2(direction * time * (distant ? 1.0 : 0.5)
             + heightDirection * height * (distant ? 0.1 : 0.2));
-        float response = 1.0 - smoothstep(0.24, 0.72, footprint * rate * 0.25);
-        value += amplitude[band] * response * bslWaterWaveNoise((position + offset) * (rate * 0.25) - 0.5);
+        // Preserve the position arithmetic and the original lattice lookup at
+        // crossed boundaries, including when one float represents many texels.
+        vec2 centre = (position + offset) * scale - 0.5;
+        vec2 right = ((position + vec2(stepWidth, 0.0)) + offset) * scale - 0.5;
+        vec2 left = ((position - vec2(stepWidth, 0.0)) + offset) * scale - 0.5;
+        vec2 top = ((position + vec2(0.0, stepWidth)) + offset) * scale - 0.5;
+        vec2 bottom = ((position - vec2(0.0, stepWidth)) + offset) * scale - 0.5;
+        vec2 cell = floor(centre);
+        bool sameX = floor(right.x) == cell.x && floor(left.x) == cell.x;
+        bool sameY = floor(top.y) == cell.y && floor(bottom.y) == cell.y;
+        vec4 corners = vec4(0.0);
+        if (sameX || sameY) corners = bslWaveCell(cell);
+        float x = sameX ? bslWaveInCell(corners, bslWaveCoordinates(right))
+                        - bslWaveInCell(corners, bslWaveCoordinates(left))
+                        : bslWaveLookup(right) - bslWaveLookup(left);
+        float y = sameY ? bslWaveInCell(corners, bslWaveCoordinates(top))
+                        - bslWaveInCell(corners, bslWaveCoordinates(bottom))
+                        : bslWaveLookup(top) - bslWaveLookup(bottom);
+        difference += amplitude[band] * response * vec2(x, y);
     }
-    return value * (distant ? 4.0 : 1.0);
+    return difference * (distant ? 4.0 : 1.0);
 }
 
-float bslWaterWaveHeight(vec2 position, float height, float time, float distance, float footprint) {
+vec2 bslWaterPhaseDifference(vec2 position, float delta, float height, float time,
+                              float distance, float footprint) {
     float blend = clamp(distance / 64.0 - 0.125, 0.0, 1.0);
-    float value = 0.0;
-    if (blend < 1.0) value += bslWaterWaveBands(position, height, time, false, footprint) * (1.0 - blend);
-    if (blend > 0.0) value += bslWaterWaveBands(position, height, time, true, footprint) * blend;
-    return value;
+    vec2 slope = vec2(0.0);
+    if (blend < 1.0)
+        slope += bslWaterBandDifference(position, delta, height, time, false, footprint) * (1.0 - blend);
+    if (blend > 0.0)
+        slope += bslWaterBandDifference(position, delta, height, time, true, footprint) * blend;
+    return slope / delta;
 }
 
 // Derive only the reflection/highlight normal. Mesh height, C9 geometry and
@@ -60,11 +93,7 @@ vec3 bslWaterReflectionNormal(vec3 viewPosition, vec3 world, vec3 baseWorld) {
     float footprint = -viewPosition.z * 2.0 * abs(gbufferProjectionInverse[1][1])
         / max(viewHeight * facing, 1.0) * float(RT_OPTICS_STRIDE);
     float delta = max(0.1 * (1.0 + 0.015 * distance), footprint * 0.5);
-    vec2 slope = vec2(
-        bslWaterWaveHeight(position + vec2(delta, 0.0), height, frameTimeCounter, distance, footprint)
-            - bslWaterWaveHeight(position - vec2(delta, 0.0), height, frameTimeCounter, distance, footprint),
-        bslWaterWaveHeight(position + vec2(0.0, delta), height, frameTimeCounter, distance, footprint)
-            - bslWaterWaveHeight(position - vec2(0.0, delta), height, frameTimeCounter, distance, footprint)) / delta;
+    vec2 slope = bslWaterPhaseDifference(position, delta, height, frameTimeCounter, distance, footprint);
     facing = dot(mat3(gbufferModelView) * base, -normalize(viewPosition));
     slope *= pow(max(distance, 4.0), -0.25) * clamp(facing * 4.0, 0.0, 1.0);
     float strength = 0.03 * WATER_WAVE_STRENGTH / 1.5;

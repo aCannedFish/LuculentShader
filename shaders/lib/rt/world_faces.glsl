@@ -31,13 +31,13 @@ uint wlAddReceiver(ivec3 cell) {
 // A native surface publishes the adjacent cells used for tangent interpolation.
 // Fluid interfaces receive light but never consume a local-light blocker record.
 #ifndef WL_RAW_RASTER_READ
-void wlAddSurfaceReceivers(vec3 lo, vec3 hi, bool early) {
+void wlAddSurfaceReceivers(vec3 lo, vec3 hi, uint requests) {
     vec3 relative = 0.5 * (lo + hi) - fract(cameraPosition);
     vec3 extent = 0.5 * (hi - lo);
     if (!wlMayShade(relative, extent)) return;
     // Ordinary far geometry remains a ray blocker. Allocate its interpolation
     // taps after observing the actual depth-tested fragments.
-    if (ENABLE_COLOURED_LIGHTING == 1 && DEBUG_VIEW == 0 && !early) {
+    if (ENABLE_COLOURED_LIGHTING == 1 && DEBUG_VIEW == 0 && requests == 0u) {
         float margin = max(extent.x, max(extent.y, extent.z)) + 2.0;
         if (!wlKeepWorldLighting(relative, -margin)) return;
     }
@@ -48,7 +48,7 @@ void wlAddSurfaceReceivers(vec3 lo, vec3 hi, bool early) {
         for (int y = first.y; y <= last.y; ++y) {
             for (int x = first.x; x <= last.x; ++x) {
                 uint slot = wlAddReceiver(ivec3(x, y, z));
-                if (early && slot < wlReceiverCount) atomicOr(wlFaceMaskWord(slot), wlEarlyReceiverBit);
+                if (requests != 0u && slot < wlReceiverCount) atomicOr(wlFaceMaskWord(slot), requests);
             }
         }
     }

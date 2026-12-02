@@ -114,7 +114,7 @@ bool wlTouchesLight(vec3 lo, vec3 hi) {
 // the touched tiles so moved occluders invalidate matching irradiance records.
 void wlStoreTriangle(RtTriangle tri, vec3 lo, vec3 hi) {
     if ((tri.flags & 4u) != 0u) {
-        wlAddSurfaceReceivers(lo, hi, true);
+        wlAddSurfaceReceivers(lo, hi, wlForwardReceiverBit);
         return;
     }
     bool actor = (tri.flags & 1u) != 0u;

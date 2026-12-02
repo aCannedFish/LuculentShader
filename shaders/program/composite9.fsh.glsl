@@ -43,6 +43,11 @@ void main() {
         vec3 segment = receiver - position;
         reflected.rgb = reflectionAirMedium(reflected.rgb, length(segment), segment, position);
     }
+    // Complete reflection coverage needs no background sky contribution.
+    if (reflected.a >= 1.0) {
+        fullOut0 = vec4(reflected.rgb, 1.0);
+        return;
+    }
     vec3 sky = waterEnvironment(viewToAbsoluteWorld(position),
         mat3(gbufferModelViewInverse) * direction, bslWaterSkyWeight(surface.b), false);
     // The BSL result is already blended with the sky. Do not run the former

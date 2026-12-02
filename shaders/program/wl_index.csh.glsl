@@ -36,5 +36,7 @@ void main() {
             }
         }
     }
-    wlAddSurfaceReceivers(lo, hi, (tri.flags & 19u) != 0u);
+    uint requests = (tri.flags & 1u) != 0u ? wlEarlyReceiverBit
+        : ((tri.flags & 18u) != 0u ? wlForwardReceiverBit : 0u);
+    wlAddSurfaceReceivers(lo, hi, requests);
 }

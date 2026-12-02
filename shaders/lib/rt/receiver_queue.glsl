@@ -8,6 +8,7 @@ layout(std430, binding = 7) buffer VisibleLightReceivers {
 };
 
 const uint wlEarlyReceiverBit = 1u << 24u;
+const uint wlForwardReceiverBit = 1u << 25u;
 
 int wlReceiverOctant(ivec3 cell) {
     ivec3 octant = (cell >> 2) & 1;
