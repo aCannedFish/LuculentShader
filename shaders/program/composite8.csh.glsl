@@ -1,4 +1,4 @@
-/* Certify the inexpensive rectangle route after native triangle submission.
+/* Certify the inexpensive rectangle route before tracing the air-side exit.
  * Any missing half, partial face, overlap or conflicting attributes keeps the
  * exact triangle path active for this frame's transparent water exit rays.
  */
