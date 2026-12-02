@@ -1,3 +1,14 @@
+uniform sampler2D specular;
+
+// Retain the active resource pack's LabPBR emission at the triangle centre.
+// The existing emission level continues to drive the world-light propagation.
+float rtCapturedEmission() {
+    if (!isTerrainStage() || gRtEmission[0] <= 0.0) return 0.0;
+    vec2 uv = (gTexCoord[0] + gTexCoord[1] + gTexCoord[2]) / 3.0;
+    int value = int(round(textureLod(specular, uv, 0.0).a * 255.0));
+    return value < 255 ? float(value) / 254.0 : 0.0;
+}
+
 // Register actual shadow-draw triangles before rasterization. Water is the ray
 // origin interface. Its refraction stays in Luculent's independent water path.
 void rtCaptureTriangle() {
@@ -59,7 +70,7 @@ void rtCaptureTriangle() {
         }
     }
     tri.tint = packUnorm4x8(tint);
-    tri.lighting = packUnorm4x8(vec4(levels, gRtEmission[0] / 15.0, 0.0));
+    tri.lighting = packUnorm4x8(vec4(levels, gRtEmission[0] / 15.0, rtCapturedEmission()));
     if (litTriangle) wlStoreTriangle(tri, lo, hi);
     if (!nearTriangle) return;
     uint id = atomicAdd(rtTriangleCount, 1u);

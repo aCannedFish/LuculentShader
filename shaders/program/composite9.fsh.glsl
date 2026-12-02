@@ -1,4 +1,5 @@
 #define WL_RAW_RASTER_READ
+#define RT_WATER_MATCH_LIGHTING
 // Water optical stage 9: reflected radiance.
 /* RENDERTARGETS: 15 */
 #define SIMPLE_VARYING in
@@ -17,6 +18,7 @@ uniform sampler2D colortex6;
 uniform sampler2D colortex9;
 uniform sampler2D colortex15;
 uniform sampler2D depthtex2;
+#include "/lib/water/lightmap_snapshot.glsl"
 #include "/lib/reflections/bsl_water_reflection.glsl"
 
 // Resolve reflection separately from refraction to keep both programs within

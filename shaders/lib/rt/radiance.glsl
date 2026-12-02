@@ -4,15 +4,14 @@
 #include "/lib/rt/lights.glsl"
 #include "/lib/lighting/local_volume.glsl"
 
-// Secondary surface lighting uses the current native shadow map for the sun.
-vec3 rtSunlight(RtHit hit, vec3 position, sampler2D depths) {
+// Secondary surface lighting queries the same current native shadow graph.
+float rtSunVisibility(RtHit hit, vec3 position, sampler2D depths) {
 #if SIMPLE_DIMENSION == 0
     vec3 normal = hit.normal;
-    vec3 dir = normalize(mat3(gbufferModelViewInverse) * shadowLightPosition);
     vec3 rel = position - fract(cameraPosition) + normal * 0.035;
     vec4 clip = shadowProjection * shadowModelView * vec4(rel, 1.0);
     vec3 uv = distortShadow(clip.xyz / clip.w) * 0.5 + 0.5;
-    if (any(lessThan(uv, vec3(0.0))) || any(greaterThan(uv, vec3(1.0)))) return vec3(0.0);
+    if (any(lessThan(uv, vec3(0.0))) || any(greaterThan(uv, vec3(1.0)))) return 0.0;
     ivec2 size = textureSize(depths, 0);
     vec2 coordinate = uv.xy * vec2(size) - 0.5;
     ivec2 base = ivec2(floor(coordinate));
@@ -22,7 +21,17 @@ vec3 rtSunlight(RtHit hit, vec3 position, sampler2D depths) {
         ivec2 tap = clamp(base + ivec2(i & 1, i >> 1), ivec2(0), size - 1);
         visibility[i] = step(uv.z - 0.00025, texelFetch(depths, tap, 0).r);
     }
-    float visible = mix(mix(visibility.x, visibility.y, f.x), mix(visibility.z, visibility.w, f.x), f.y);
+    return mix(mix(visibility.x, visibility.y, f.x), mix(visibility.z, visibility.w, f.x), f.y);
+#else
+    return 0.0;
+#endif
+}
+
+vec3 rtSunlight(RtHit hit, vec3 position, sampler2D depths) {
+#if SIMPLE_DIMENSION == 0
+    vec3 normal = hit.normal;
+    vec3 dir = normalize(mat3(gbufferModelViewInverse) * shadowLightPosition);
+    float visible = rtSunVisibility(hit, position, depths);
     // A probe can update on either side of the sun/moon shadow-map switch.
     // Fade each source through the horizon as in the primary lighting pass.
     float sunHeight = dot(normalize(sunPosition), normalize(upPosition));
@@ -43,6 +52,41 @@ vec3 rtOutgoing(RtHit hit, vec3 position, vec3 sunVisibility) {
     vec3 sky = pow(max(skyColor, vec3(0.0)), vec3(2.2)) * hit.light.y * hit.light.y * 0.28;
     return hit.albedo * (sky + block + sunVisibility + hit.light.z * 1.8);
 }
+#ifdef RT_WATER_MATCH_LIGHTING
+#include "/lib/lighting/lighting_transport.glsl"
+
+// Light a native mirror hit with the primary surface's diffuse model. The
+// world hit supplies geometry, lightmap levels and the live material emission.
+vec3 rtWaterMirrorOutgoing(RtHit hit, vec3 position, sampler2D depths) {
+    vec2 lightmap = hit.light.xy * (15.0 / 16.0) + (0.5 / 16.0);
+    samplingWaterCaster = true;
+    vec3 ambient = surfaceAmbient(lightmap, 1.0);
+    samplingWaterCaster = false;
+#if ENABLE_COLOURED_LIGHTING == 1
+    vec3 local = wlSurface(position + floor(cameraPosition), hit.normal) * COLOURED_LIGHT_INTENSITY;
+    ambient += local - blockLightRadiance(lightmap);
+#endif
+    vec3 direct = vec3(0.0);
+#if SIMPLE_DIMENSION == 0
+    float exposure = smoothstep(0.08, 0.85, lightmapLevel(lightmap.y));
+    ambient += twilightIrradiance(hit.normal) * exposure * AMBIENT_STRENGTH;
+    vec3 normal = normalize(mat3(gbufferModelView) * hit.normal);
+    float daylight = smoothstep(0.60, 0.96, lightmapLevel(lightmap.y));
+    if (daylight > 0.0) {
+        direct = getSunLightColor() * max(dot(normal, normalize(sunPosition)), 0.0)
+            + getMoonLightColor() * max(dot(normal, normalize(moonPosition)), 0.0);
+        direct *= daylight * rtSunVisibility(hit, position, depths);
+    }
+#else
+    ambient += dimensionAmbient(hit.normal) * AMBIENT_STRENGTH;
+#endif
+    float minimum = MIN_AMBIENT_LIGHT * (0.75 + 0.25 * max(hit.normal.y, 0.0));
+    ambient += max(minimum - luma(ambient), 0.0);
+    float emission = hit.light.w * ORE_GLOW_STRENGTH * 4.0;
+    return hit.albedo * (ambient + direct + emission);
+}
+#endif
+
 // Continue through glass while preserving its surface reflection and colour
 // attenuation. If coverage ends, use only locally observed surface lighting.
 vec3 rtMirrorLighting(vec3 start, vec3 ray, RtHit first, sampler2D depths, out vec3 lastPoint) {
@@ -51,7 +95,11 @@ vec3 rtMirrorLighting(vec3 start, vec3 ray, RtHit first, sampler2D depths, out v
     vec3 throughput = vec3(1.0);
     for (int layer = 0; layer < 4; ++layer) {
         lastPoint = start + ray * hit.distance;
+#ifdef RT_WATER_MATCH_LIGHTING
+        vec3 lit = rtWaterMirrorOutgoing(hit, lastPoint, depths);
+#else
         vec3 lit = rtOutgoing(hit, lastPoint, rtSunlight(hit, lastPoint, depths));
+#endif
         if (!hit.glass) return result + throughput * lit;
         float cosine = max(dot(-ray, hit.normal), 0.0);
         float fresnel = 0.04 + 0.96 * pow(1.0 - cosine, 5.0);

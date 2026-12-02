@@ -80,10 +80,7 @@ uniform sampler2D depthtex1;
 uniform sampler2D depthtex2;
 #endif
 
-vec3 waterLightmapLevel(float level) {
-    ivec2 p = ivec2(clamp(level, 0.0, 15.0), imageSize(colorimg5).y - 1);
-    return toLinearSpace(unpackUnorm4x8(imageLoad(colorimg5, p).r).rgb);
-}
+#include "/lib/water/lightmap_snapshot.glsl"
 
 vec3 waterShadowPoint(vec2 uv, float depth) {
     vec4 point = shadowProjectionInverse * vec4(undistortShadow(uv * 2.0 - 1.0),

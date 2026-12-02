@@ -16,7 +16,7 @@ struct RtHit {
     float distance;
     vec3 normal;
     vec3 albedo;
-    vec3 light;
+    vec4 light;
     bool glass;
 };
 
@@ -50,7 +50,7 @@ bool rtIntersect(uint id, vec3 origin, vec3 ray, float low, inout RtHit hit) {
     hit.distance = distance;
     hit.normal = normalize(cross(tri.ab, tri.ac)) * sign(det);
     hit.albedo = pow(max(colour.rgb, vec3(0.0)), vec3(2.2));
-    hit.light = unpackUnorm4x8(tri.lighting).rgb;
+    hit.light = unpackUnorm4x8(tri.lighting);
     hit.glass = (tri.flags & 2u) != 0u;
     return true;
 }
