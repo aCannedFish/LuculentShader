@@ -125,6 +125,9 @@ in vec3 mc_Entity;
 
 in vec4 at_midBlock;
 flat out float gRtEmission;
+flat out uint gEmitterSlot;
+flat out vec2 gEmittingUv;
+flat out uint gRadiantRank;
 flat out uint gEmitterCell;
 #if ENABLE_COLOURED_LIGHTING == 1 || GI_QUALITY > 0
 #include "/lib/rt/emitters.glsl"
@@ -244,11 +247,14 @@ void main() {
     lpvCaptureGeometry(lpvCentre, at_midBlock.xyz);
     rtCaptureMaterial(lpvCentre, int(round(mc_Entity.x)), clamp(at_midBlock.w, 0.0, 15.0),
         mc_midTexCoord, abs(vaUV0 - mc_midTexCoord), vaColor.rgb,
-        clamp(float(vaUV2.y) / 240.0, 0.0, 1.0), gRtEmission);
+        clamp(float(vaUV2.y) / 240.0, 0.0, 1.0), gRtEmission, gEmitterSlot, gEmittingUv, gRadiantRank);
     gEmitterCell = gRtEmission > 0.0 ? wlKey(ivec3(floor(lpvCentre + 0.001))) : 0u;
 #else
     gRtEmission = 0.0;
     gEmitterCell = 0u;
+    gEmitterSlot = 0xffffffffu;
+    gEmittingUv = vec2(-1.0);
+    gRadiantRank = 0u;
 #endif
 
     float alias = mc_Entity.x == 106.0 ? 100.0 : mc_Entity.x;

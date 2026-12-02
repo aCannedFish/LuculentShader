@@ -202,15 +202,40 @@ int captureWaterEntityTriangle() {
 flat in float gRtEmission[];
 #include "/lib/rt/scene.glsl"
 flat in uint gEmitterCell[];
+flat in uint gEmitterSlot[];
+flat in vec2 gEmittingUv[];
+flat in uint gRadiantRank[];
 #include "/lib/rt/world_geometry.glsl"
 #include "/lib/rt/world_capture.glsl"
 #include "/lib/rt/capture.glsl"
+
+// Recover the bright texture point from a native triangle. The vertex stage
+// passes its atomically reserved source slot, so geometry only writes bits.
+void wlCaptureEmittingPoint() {
+    uint slot = gEmitterSlot[0];
+    if (slot >= wlSourceCount || gEmittingUv[0].x < 0.0
+        || gEmitterSlot[1] != slot || gEmitterSlot[2] != slot) return;
+    vec2 du = gTexCoord[1] - gTexCoord[0];
+    vec2 dv = gTexCoord[2] - gTexCoord[0];
+    mat2 axes = mat2(du, dv);
+    if (abs(determinant(axes)) < 1e-12) return;
+    vec2 uv = inverse(axes) * (gEmittingUv[0] - gTexCoord[0]);
+    if (min(uv.x, uv.y) < -0.0001 || uv.x + uv.y > 1.0001) return;
+    vec3 point = gNativePosition[0] + uv.x * (gNativePosition[1] - gNativePosition[0])
+        + uv.y * (gNativePosition[2] - gNativePosition[0]);
+    ivec3 camera = ivec3(floor(cameraPosition));
+    ivec3 owner = wlPosition(gEmitterCell[0], camera + ivec3(floor(point)));
+    uvec3 q = uvec3(round(clamp(point - vec3(owner - camera), 0.0, 1.0) * 31.0));
+    uint anchor = (gRadiantRank[0] << 15u) | (q.z << 10u) | (q.y << 5u) | q.x;
+    atomicMax(wlEmitAnchorWord(slot), anchor);
+}
 
 void main() {
     // Enchantment glint is a colour overlay on an existing actor surface.
     // Its SRC_COLOR/ONE blend must not replace opaque depth/material records.
     if ((isActorStage())
         && (shadowGlintTexture(gaux4) || shadowGlintTexture(colortex14))) return;
+    wlCaptureEmittingPoint();
     rtCaptureTriangle();
     int entityTriangle = -1;
 #if RT_OPTICS_STRIDE > 1

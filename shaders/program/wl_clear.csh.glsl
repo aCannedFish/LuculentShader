@@ -45,6 +45,7 @@ void main() {
         wlSources[i] = uvec4(0u);
         wlSourceBounds[i] = uvec2(0u);
         wlSourceBoundsZ[i] = 0u;
+        wlEmitterAnchor[i] = 0u;
     }
     if (i < 8u * wlTileCount) wlShadeMasks[i] = uvec2(0u);
     if (i < wlReceiverCount) {

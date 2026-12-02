@@ -113,36 +113,51 @@ vec3 pbrGlossTangent(vec3 normal, vec3 position, vec2 uv) {
 #if ENABLE_COLOURED_LIGHTING == 1 || GI_QUALITY > 0
 #include "/lib/rt/world_gloss.glsl"
 #endif
-vec3 pbrLocalGloss(SurfaceMaterial m, vec3 normalView, vec3 tangentView, vec3 position, float anisotropy) {
+vec3 pbrLocalGloss(SurfaceMaterial m, vec3 normalView, vec3 tangentView, vec3 position,
+                   float anisotropy, bool reflective) {
 #if ENABLE_COLOURED_LIGHTING == 1 || GI_QUALITY > 0
     vec3 normal = normalize(mat3(gbufferModelViewInverse) * normalView);
     vec3 tangent = normalize(mat3(gbufferModelViewInverse) * tangentView);
     vec3 view = normalize(mat3(gbufferModelViewInverse) * -position);
-    return wlGloss(m, normal, tangent, view, viewToAbsoluteWorld(position), anisotropy);
+#if ENABLE_COLOURED_LIGHTING == 1 && defined(WL_TERRAIN_RECEIVER)
+    vec3 nearDiffuse;
+    vec3 glossy = wlGlossFromSamples(m, normal, tangent, view, viewToAbsoluteWorld(position), anisotropy,
+        wlTerrainReceivers, wlTerrainWeights, true, reflective, nearDiffuse);
+    wlTerrainIrradiance = max(wlTerrainIrradiance + nearDiffuse, vec3(0.0));
+    return glossy;
+#else
+    return reflective ? wlGloss(m, normal, tangent, view, viewToAbsoluteWorld(position), anisotropy) : vec3(0.0);
+#endif
 #else
     return vec3(0.0);
 #endif
 }
 
 vec3 pbrDirectGloss(SurfaceMaterial m, vec3 normal, vec3 position, vec2 uv,
-                    vec2 lightmap, vec3 shadow) {
+                    vec2 lightmap, vec3 shadow, bool reflective) {
     vec3 tangent = pbrGlossTangent(normal, position, uv);
     vec3 view = safeNormalize(-position, normal);
     float anisotropy = MATERIAL_ANISOTROPY * (1.0 - m.roughness);
-    vec3 solar = materialAnisotropicSpecular(m, normal, tangent, view,
-        normalize(sunPosition), getSunLightColor(), anisotropy)
-        + materialAnisotropicSpecular(m, normal, tangent, view,
-            normalize(moonPosition), getMoonLightColor(), anisotropy);
-    float sky = smoothstep(0.60, 0.96, lightmapLevel(lightmap.y));
-    solar *= shadow * sky * cloudProjectedShadow(viewToAbsoluteWorld(position),
-        normalize(mat3(gbufferModelViewInverse) * getLightDirView()));
+    vec3 solar = vec3(0.0);
+    vec3 daylight = shadow * smoothstep(0.60, 0.96, lightmapLevel(lightmap.y));
+    if (reflective && any(greaterThan(daylight, vec3(0.0)))) {
+        vec3 sun = getSunLightColor();
+        vec3 moon = getMoonLightColor();
+        if (any(greaterThan(sun, vec3(0.0))))
+            solar += materialAnisotropicSpecular(m, normal, tangent, view, normalize(sunPosition), sun, anisotropy);
+        if (any(greaterThan(moon, vec3(0.0))))
+            solar += materialAnisotropicSpecular(m, normal, tangent, view, normalize(moonPosition), moon, anisotropy);
+        if (any(greaterThan(solar, vec3(0.0))))
+            solar *= daylight * cloudProjectedShadow(viewToAbsoluteWorld(position),
+                normalize(mat3(gbufferModelViewInverse) * getLightDirView()));
+    }
 #ifdef WL_RECORD_TERRAIN_LIGHT
     if (wlDeferTerrain) {
         wlDeferredTangent = normalize(mat3(gbufferModelViewInverse) * tangent);
         return solar;
     }
 #endif
-    return solar + pbrLocalGloss(m, normal, tangent, position, anisotropy);
+    return solar + pbrLocalGloss(m, normal, tangent, position, anisotropy, reflective);
 }
 
 vec3 computePbrLighting(LabPbrMaterial pbr, vec3 normal, vec2 lightmap, vec3 shadow,
@@ -157,6 +172,7 @@ vec3 computePbrLighting(LabPbrMaterial pbr, vec3 normal, vec2 lightmap, vec3 sha
         fraction = mix(vec3(1.0), (1.0 - 0.85 * m.metallic)
             * (1.0 - materialFresnel(m.f0, dot(normal, view))), strength);
     }
+    vec3 direct = pbrDirectGloss(m, normal, position, uv, lightmap, shadow, reflective) * strength;
     vec3 effectiveDiffuse = pbr.albedo * fraction;
 #ifdef WL_RECORD_TERRAIN_LIGHT
     wlDeferredDiffuse = effectiveDiffuse;
@@ -164,12 +180,10 @@ vec3 computePbrLighting(LabPbrMaterial pbr, vec3 normal, vec2 lightmap, vec3 sha
     vec3 diffuse = computeSurfaceLighting(effectiveDiffuse, normal, lightmap, shadow,
         occlusion * pbr.ao, position);
     vec3 environment = vec3(0.0);
-    vec3 direct = vec3(0.0);
     if (reflective) {
         vec3 direction = normalize(mat3(gbufferModelViewInverse) * normal);
         environment = materialAmbientEnvironment(direction, lightmap, position)
             * materialSurfaceWeight(m, sqrt(max(pbr.roughness, 0.0)), dot(normal, view)) * strength;
-        direct = pbrDirectGloss(m, normal, position, uv, lightmap, shadow) * strength;
     }
 #ifdef LUCULENT_CAPTURE_INDIRECT
     surfaceIndirectRadiance += environment;

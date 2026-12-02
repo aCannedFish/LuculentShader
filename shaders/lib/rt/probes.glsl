@@ -17,6 +17,9 @@ layout(std430, binding = 1) buffer RtIrradiance {
     ivec4 rtLinkGroups[2048];
     uint rtLinkSignatures[2048];
     uint rtProbeLinks[131072];
+    // Positive-axis native connections to the next world cell. These three
+    // bits share the geometry epoch of the probe links for the owning cell.
+    uint rtProbeAdjacent[131072];
 };
 
 int rtProbeIndex(ivec3 key) {

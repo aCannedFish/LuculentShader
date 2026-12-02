@@ -69,10 +69,11 @@ void main() {
         uint seen = atomicCompSwap(wlSourceTiles[slot].x, 0u, key);
         if (seen == 0u || seen == key) {
             uvec3 bounds = uvec3(wlSourceBounds[source], wlSourceBoundsZ[source]);
+            uint anchor = wlHasCompactEmitter(bounds) ? wlEmitterAnchor[source] : 0u;
             atomicAdd(wlSourceHash[slot].y, wlHash(wlSources[source].x ^ (wlSources[source].z & 0xffffffu)));
             atomicAdd(wlSourceHash[slot].x, wlHash(wlSources[source].x ^
                                                  wlHash(wlSources[source].y) ^ wlHash(bounds.x) ^
-                                                 wlHash(bounds.y + 1u) ^ wlHash(bounds.z + 2u)));
+                                                 wlHash(bounds.y + 1u) ^ wlHash(bounds.z + 2u) ^ wlHash(anchor)));
             wlSources[source].w = atomicExchange(wlSourceTiles[slot].y, source + 1u);
             if (seen == 0u)
                 wlSourceTileList[atomicAdd(wlCounts[1], 1u)] = slot;
@@ -103,7 +104,8 @@ void main() {
             ivec3 block = wlPosition(lamp.x, neighbour * 8);
             block.y = wlSourceHeight[member - 1u];
             uvec3 bounds = uvec3(wlSourceBounds[member - 1u], wlSourceBoundsZ[member - 1u]);
-            vec3 centre = vec3(block - neighbour * 8) + vec3(findMSB(bounds) + findLSB(bounds)) / 32.0;
+            vec3 width;
+            vec3 centre = vec3(block - neighbour * 8) + wlEmitterCentre(bounds, wlEmitterAnchor[member - 1u], width);
             support |= wlEmitterSupport(centre, float(lamp.y) + 0.005);
             member = lamp.w;
         }

@@ -47,7 +47,9 @@ void main() {
         uint valid = 0u;
         uint clearMask = 0u;
         vec3 low = vec3(base * 4 + 2 - cameraCell) + 0.5;
-        vec3 high = low + 3.0;
+        // Positive-axis adjacency reaches one more cell than the eight probe
+        // sample origins. Include these endpoints in the empty-volume proof.
+        vec3 high = low + 4.0;
         for (int i = 0; i < 8; ++i) {
             ivec3 key = base + rtProbeCorner(i);
             int slot = rtProbeIndex(key);
@@ -88,6 +90,7 @@ void main() {
     int slot = rtProbeLinkIndex(cell);
     if (linkAction == clearLinks) {
         rtProbeLinks[slot] = unoccludedLinks;
+        rtProbeAdjacent[slot] = validCorners != 0u ? 7u : 0u;
         return;
     }
     vec3 origin = vec3(cell - cameraCell) + 0.5;
@@ -102,5 +105,14 @@ void main() {
         links |= uint(round(clamp(transmission, 0.0, 1.0) * 15.0)) << uint(4 * i);
     }
     rtProbeLinks[slot] = links;
+    uint adjacent = 0u;
+    for (int axis = 0; axis < 3; ++axis) {
+        vec3 direction = vec3(0.0);
+        direction[axis] = 1.0;
+        RtHit hit;
+        if (rtFirstHit(origin, direction, 0.9999, hit) == RT_CLEAR)
+            adjacent |= 1u << uint(axis);
+    }
+    rtProbeAdjacent[slot] = adjacent;
 #endif
 }

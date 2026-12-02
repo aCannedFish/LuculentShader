@@ -59,6 +59,9 @@ uvec2 wlReadSourceBounds(uint index) {
 uint wlReadSourceBoundsZ(uint index) {
     return wlIndexWords[10551312u + index];
 }
+uint wlReadEmitterAnchor(uint index) {
+    return wlIndexWords[11141136u + index];
+}
 uvec2 wlReadSupport(uint index) {
     uint first = 10878992u + 2u * index;
     return uvec2(wlIndexWords[first], wlIndexWords[first + 1u]);
@@ -92,6 +95,7 @@ layout(std430, binding = 4) buffer WorldLightIndex {
     uint wlSourceBoundsZ[262144];
     uvec4 wlSpriteProof[16384]; // first texel, exclusive end, coverage/content signature, last request
     uvec2 wlSupport[131072]; // exact source-influence bounds in each two-block bin, two banks
+    uint wlEmitterAnchor[262144]; // 17 bits of radiant rank, then 5 bits per coordinate
 };
 #define wlReadSources(index) wlSources[index]
 #define wlReadSourceTiles(index) wlSourceTiles[index]
@@ -102,6 +106,7 @@ layout(std430, binding = 4) buffer WorldLightIndex {
 #define wlReadFaceMasks(index) wlFaceMasks[index]
 #define wlReadSourceBounds(index) wlSourceBounds[index]
 #define wlReadSourceBoundsZ(index) wlSourceBoundsZ[index]
+#define wlReadEmitterAnchor(index) wlEmitterAnchor[index]
 #define wlReadSupport(index) wlSupport[index]
 #endif
 
@@ -111,6 +116,7 @@ layout(std430, binding = 4) buffer WorldLightIndex {
 #define wlCountWord(i) wlIndexWords[0u + uint(i)]
 #define wlSourceWord(i, c) wlIndexWords[16u + 4u * uint(i) + uint(c)]
 #define wlBoundWord(i, c) wlIndexWords[10027024u + 2u * uint(i) + uint(c)]
+#define wlEmitAnchorWord(i) wlIndexWords[11141136u + uint(i)]
 #define wlBoundZWord(i) wlIndexWords[10551312u + uint(i)]
 #define wlSourceSlotWord(i) wlIndexWords[1048592u + uint(i)]
 #define wlReceiverKeyWord(i) wlIndexWords[3997712u + uint(i)]
@@ -127,6 +133,7 @@ layout(std430, binding = 4) buffer WorldLightIndex {
 #define wlCountWord(i) wlCounts[(i)]
 #define wlSourceWord(i, c) wlSources[(i)][(c)]
 #define wlBoundWord(i, c) wlSourceBounds[(i)][(c)]
+#define wlEmitAnchorWord(i) wlEmitterAnchor[(i)]
 #define wlBoundZWord(i) wlSourceBoundsZ[(i)]
 #define wlSourceSlotWord(i) wlSourceList[(i)]
 #define wlReceiverKeyWord(i) wlReceiverKeys[(i)]
@@ -140,6 +147,30 @@ layout(std430, binding = 4) buffer WorldLightIndex {
 #define wlStoreHeight(i, y) wlReceiverHeight[(i)] = (y)
 #define wlGetSpriteProof(i) wlSpriteProof[(i)]
 #endif
+
+// Small models such as torches retain the most radiant observed point.
+// Broad emitters keep the centre of their submitted model area.
+bool wlHasCompactEmitter(uvec3 bounds) {
+    ivec3 span = findMSB(bounds) - findLSB(bounds);
+    bvec3 thin = lessThan(span, ivec3(12));
+    return (thin.x && thin.y) || (thin.x && thin.z) || (thin.y && thin.z);
+}
+
+vec3 wlEmitterCentre(uvec3 bounds, uint anchor, out vec3 width) {
+    vec3 lo = vec3(findLSB(bounds)) / 16.0;
+    vec3 hi = vec3(findMSB(bounds)) / 16.0;
+    width = hi - lo;
+    vec3 centre = (lo + hi) * 0.5;
+    if (wlHasCompactEmitter(bounds) && anchor != 0u) {
+        vec3 observed = vec3(anchor & 31u, (anchor >> 5u) & 31u, (anchor >> 10u) & 31u) / 31.0;
+        // On the narrow axes use the centre between opposite model faces,
+        // so deterministic ranking ties cannot move the lamp sideways.
+        observed = mix(observed, centre, lessThanEqual(width, vec3(0.19)));
+        centre = clamp(observed, lo + width * 0.06, hi - width * 0.06);
+        width = min(width, min(centre - lo, hi - centre) / 0.27);
+    }
+    return centre;
+}
 
 bool wlSupportsBin(uint tile, uint bank, ivec3 bin) {
     ivec3 p = bin & 3;

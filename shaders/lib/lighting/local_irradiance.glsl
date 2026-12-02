@@ -17,6 +17,33 @@ bool rtSameLinkGroup(ivec3 base) {
     return group.w == frameCounter + 1 && all(equal(group.xyz, base));
 }
 
+// Reuse a native connection only while its exact world group is current.
+bool rtProbeCachedStep(ivec3 a, ivec3 b, int axis) {
+    ivec3 source = min(a, b);
+    if (!rtSameLinkGroup(rtProbeBase(source))) return false;
+    return (rtProbeAdjacent[rtProbeLinkIndex(source)] & (1u << uint(axis))) != 0u;
+}
+
+bool rtProbeCachedCorner(ivec3 home, ivec3 tap, int a, int b) {
+    if (all(equal(home, tap))) return true;
+    if (home[a] == tap[a]) return rtProbeCachedStep(home, tap, b);
+    if (home[b] == tap[b]) return rtProbeCachedStep(home, tap, a);
+    ivec3 alongA = home;
+    ivec3 alongB = home;
+    alongA[a] = tap[a];
+    alongB[b] = tap[b];
+    return (rtProbeCachedStep(home, alongA, a) && rtProbeCachedStep(alongA, tap, b))
+        || (rtProbeCachedStep(home, alongB, b) && rtProbeCachedStep(alongB, tap, a));
+}
+
+bool rtDirectTap(vec3 point, ivec3 cell, ivec3 cameraCell) {
+    vec3 delta = vec3(cell - cameraCell) + 0.5 - point;
+    float distance = length(delta);
+    if (distance <= 0.002) return true;
+    RtHit hit;
+    return rtFirstHit(point, delta / distance, distance - 0.001, hit) == RT_CLEAR;
+}
+
 void rtGatherSurfaceTaps(vec3 point, ivec3 cameraCell, vec3 geometryNormal,
                          ivec3 base, uint links, bool forceCheck,
                          out RtSurfaceTap taps[4], out bool identical) {
@@ -50,13 +77,14 @@ void rtGatherSurfaceTaps(vec3 point, ivec3 cameraCell, vec3 geometryNormal,
     // A probe can contribute from a neighbouring tap only if the short native
     // segment to this fragment is unoccluded. Two segments with a clear joint
     // cannot carry light from inside a sealed box to its exterior.
+    ivec3 home = cameraCell + ivec3(floor(point));
+    bool homeOpen = !forceCheck && rtDirectTap(point, home, cameraCell);
     for (int i = 0; i < 4; ++i) {
         if (taps[i].weight <= 0.0) continue;
-        vec3 delta = vec3(cells[i] - cameraCell) + 0.5 - point;
-        float distance = length(delta);
-        if (distance <= 0.002) continue;
-        RtHit hit;
-        if (rtFirstHit(point, delta / distance, distance - 0.001, hit) != RT_CLEAR) taps[i].weight = 0.0;
+        // A clear world-space chain protects the same sealed-room property.
+        // If the chain fails, the original short segment can still be clear.
+        bool connected = homeOpen && rtProbeCachedCorner(home, cells[i], a, b);
+        if (!connected && !rtDirectTap(point, cells[i], cameraCell)) taps[i].weight = 0.0;
     }
 }
 

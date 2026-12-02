@@ -51,7 +51,7 @@ def verify_shadow(source,geometry,fields,bins):
     b=source.index("#endif",a)
     raw,typed=source[a:b].split("#else")
     outputs=re.findall(r"(?m)^#define (wl\w+Word)\(([^)]*)\) (wl\w+)\[\(i\)\](?:\[\(c\)\])?$",typed)
-    assert len(outputs) == 13
+    assert len(outputs) == (14 if 'wlEmitterAnchor' in fields else 13)
     for accessor,arguments,target in outputs:
         _,offset,stride,_=fields[target]
         index=f"{offset}u + uint(i)" if stride==1 else f"{offset}u + {stride}u * uint(i) + uint(c)"

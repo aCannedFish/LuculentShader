@@ -199,10 +199,8 @@ vec3 wlToEmitter(uint index, ivec3 receiver, out vec3 extent) {
     ivec3 cell = wlPosition(wlSources[index].x, receiver);
     cell.y = wlSourceHeight[index];
     uvec3 bounds = uvec3(wlSourceBounds[index], wlSourceBoundsZ[index]);
-    vec3 lo = vec3(findLSB(bounds)) / 16.0;
-    vec3 hi = vec3(findMSB(bounds)) / 16.0;
-    extent = hi - lo;
-    return vec3(cell - receiver) + (lo + hi) * 0.5 - 0.5;
+    vec3 centre = wlEmitterCentre(bounds, wlEmitterAnchor[index], extent);
+    return vec3(cell - receiver) + centre - 0.5;
 }
 
 void wlAccumulateLobes(inout vec3 lobes[6], uvec4 source, vec3 ray, float distance, vec3 transfer) {

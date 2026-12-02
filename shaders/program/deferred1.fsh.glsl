@@ -57,25 +57,28 @@ vec3 wlTerrainLightCorrection(ivec2 pixel, out vec3 indirectCorrection) {
     vec4 weights;
     wlSurfaceSamples(world, p.geometric, receivers, weights);
     vec3 local = wlIrradianceAtSamples(p.normal, receivers, weights);
-    vec3 increase = local * (COLOURED_LIGHT_INTENSITY * p.localAo);
-    vec3 reducesFloor = min(max(luma(increase), 0.0), p.floorValue) * p.diffuse;
+    vec3 diffuseCorrection;
     vec3 environment = vec3(0.0);
     vec3 highlight = vec3(0.0);
-#if ENABLE_MATERIAL_REFLECTIONS == 1
     vec4 physical = texelFetch(colortex14, pixel, 0);
-    if (max(physical.r, max(physical.g, physical.b)) > 0.0001 && MATERIAL_REFLECTION_STRENGTH > 0.0) {
-        vec3 view = normalize(mat3(gbufferModelViewInverse) * -p.position);
-        SurfaceMaterial material;
-        material.f0 = physical.rgb;
-        material.roughness = max(physical.a, MATERIAL_GLOSS_ROUGHNESS);
-        material.metallic = max(texelFetch(colortex2, pixel, 0).a, 0.0);
+    SurfaceMaterial material;
+    material.f0 = physical.rgb;
+    material.roughness = max(physical.a, MATERIAL_GLOSS_ROUGHNESS);
+    material.metallic = max(texelFetch(colortex2, pixel, 0).a, 0.0);
+    vec3 view = normalize(mat3(gbufferModelViewInverse) * -p.position);
+    bool reflective = ENABLE_MATERIAL_REFLECTIONS == 1 && MATERIAL_REFLECTION_STRENGTH > 0.0
+        && max(physical.r, max(physical.g, physical.b)) > 0.0001;
+    float anisotropy = MATERIAL_ANISOTROPY * (1.0 - material.roughness);
+    highlight = wlGlossFromSamples(material, p.normal, p.tangent, view, world, anisotropy,
+        receivers, weights, true, reflective, diffuseCorrection);
+    local = max(local + diffuseCorrection, vec3(0.0));
+    if (reflective) {
         environment = local * materialSurfaceWeight(material, physical.a, dot(p.normal, view));
-        float anisotropy = MATERIAL_ANISOTROPY * (1.0 - material.roughness);
-        highlight = wlGlossFromSamples(material, p.normal, p.tangent, view, world, anisotropy, receivers, weights);
         environment *= MATERIAL_REFLECTION_STRENGTH;
         highlight *= MATERIAL_REFLECTION_STRENGTH;
     }
-#endif
+    vec3 increase = local * (COLOURED_LIGHT_INTENSITY * p.localAo);
+    vec3 reducesFloor = min(max(luma(increase), 0.0), p.floorValue) * p.diffuse;
     float transmission = 1.0 - getFogFactor(length(p.position));
     indirectCorrection = (environment - reducesFloor) * transmission;
     return (increase * p.diffuse + highlight) * transmission + indirectCorrection;

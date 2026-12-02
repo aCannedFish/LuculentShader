@@ -4,8 +4,12 @@
 uniform sampler2D specular;
 uniform int rtEmitterSamples;
 void rtCaptureMaterial(vec3 centre, int id, float nativeLevel, vec2 spriteCentre,
-                       vec2 halfUv, vec3 tint, float skyLevel, out float level) {
+                       vec2 halfUv, vec3 tint, float skyLevel, out float level,
+                       out uint emitterSlot, out vec2 emittingUv, out uint radiantRank) {
     level = 0.0;
+    emitterSlot = wlSourceCount;
+    emittingUv = vec2(-1.0);
+    radiantRank = 0u;
     if (!isTerrainStage()) return;
     ivec3 cell = ivec3(floor(centre + 0.001)) - lpvOrigin(cameraPosition);
     bool nearCell = lpvInside(cell);
@@ -13,6 +17,9 @@ void rtCaptureMaterial(vec3 centre, int id, float nativeLevel, vec2 spriteCentre
     vec3 lit = vec3(0.0);
     float peak = 0.0;
     float strongest = 0.0;
+    vec2 weightedUv = vec2(0.0);
+    float radiatingWeight = 0.0;
+    float brightestPatch = 0.0;
     // Point samples preserve the reserved alpha value across mask boundaries.
     // Sample sprite interiors so transparent margins and torch handles do not
     // determine the colour of the light.
@@ -37,6 +44,17 @@ void rtCaptureMaterial(vec3 centre, int id, float nativeLevel, vec2 spriteCentre
             // describe its hue more reliably than the hottest single texel.
             float score = brightest * brightest * (0.015 + chroma * chroma)
                 * (0.25 + 0.75 * mask);
+            // Choose the luminous patch on the texture. The bright core and
+            // the emissive mask dominate while transparent margins do not.
+            float brightness2 = brightest * brightest;
+            float brightness4 = brightness2 * brightness2;
+            // Hue extraction can favour a saturated stem. Use the brightness
+            // and emission mask to rank physical positions independently.
+            float radiant = mask > 0.0 ? mask * mask * (1.0 + brightness2)
+                                       : brightness4 * brightness4;
+            brightestPatch = max(brightestPatch, radiant);
+            weightedUv += uv * radiant;
+            radiatingWeight += radiant;
             if (score > strongest) {
                 strongest = score;
                 lit = rgb;
@@ -56,7 +74,11 @@ void rtCaptureMaterial(vec3 centre, int id, float nativeLevel, vec2 spriteCentre
     }
     if (level > 0.0) {
         uint rank = uint(clamp(round(4096.0 * strongest), 1.0, 255.0));
-        wlRegisterSource(ivec3(floor(centre + 0.001)), uint(level), (rank << 24u) | (material & 0xffffffu), vec3(0.5) - at_midBlock.xyz / 64.0);
+        if (radiatingWeight > 0.000001) {
+            emittingUv = weightedUv / radiatingWeight;
+            radiantRank = uint(clamp(round(brightestPatch * 32767.0), 1.0, 65534.0));
+        }
+        emitterSlot = wlRegisterSource(ivec3(floor(centre + 0.001)), uint(level), (rank << 24u) | (material & 0xffffffu), vec3(0.5) - at_midBlock.xyz / 64.0);
     }
     if (!nearCell) return;
     int index = lpvIndex(cell);

@@ -1,7 +1,7 @@
 #include "/lib/rt/world_lights.glsl"
 // Concurrent vertices of a lamp publish exactly one physical source. A stable
 // rank picks the emitting texel colour without using neighbour light levels.
-void wlRegisterSource(ivec3 cell, uint level, uint rgb, vec3 vertexInCell) {
+uint wlRegisterSource(ivec3 cell, uint level, uint rgb, vec3 vertexInCell) {
     uint key = wlKey(cell);
     uint hash = wlHash(key);
     uint slot = hash & (wlSourceCount - 1u);
@@ -21,9 +21,10 @@ void wlRegisterSource(ivec3 cell, uint level, uint rgb, vec3 vertexInCell) {
                 // Store its absolute height separately from the local colour.
                 wlSourceWord(slot, 3) = uint(cell.y);
             }
-            return;
+            return slot;
         }
         slot = (slot + wlProbeStride(hash)) & (wlSourceCount - 1u);
     }
     atomicOr(wlCountWord(7), 1u);
+    return wlSourceCount;
 }

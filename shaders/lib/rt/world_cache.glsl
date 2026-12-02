@@ -126,20 +126,31 @@ void wlSurfaceSamples(vec3 world, vec3 normal, out uvec4 receivers, out vec4 wei
     if ((wallA | wallB) == 0u)
         return;
     int home = int(origin[a] >= 1.0) + 2 * int(origin[b] >= 1.0);
+    ivec4 blockedAxes = ivec4(0);
     for (int i = 0; i < 4; ++i) {
         vec3 centre = vec3(0.5);
         centre[a] += float(i & 1);
         centre[b] += float(i >> 1);
         vec3 delta = centre - origin;
         int crossed = i ^ home;
-        if (((crossed & 1) != 0 && wallA != 0u &&
-             wlBlockedSample(origin, delta, ivec2(a, b), 1, masks)) ||
-            ((crossed & 2) != 0 && wallB != 0u &&
-             wlBlockedSample(origin, delta, ivec2(b, a), 2, masks))) {
-            weights[home] += weights[i];
-            weights[i] = 0.0;
-        }
+        bool acrossA = (crossed & 1) != 0 && wallA != 0u
+            && wlBlockedSample(origin, delta, ivec2(a, b), 1, masks);
+        bool acrossB = (crossed & 2) != 0 && wallB != 0u
+            && wlBlockedSample(origin, delta, ivec2(b, a), 2, masks);
+        blockedAxes[i] = int(acrossA) | (int(acrossB) << 1);
     }
+
+    // A floor redirects the vertical portion of the footprint. Keep its
+    // horizontal interpolation so changing horizontal cells cannot produce
+    // a visible stripe. Recheck the destination at a native wall corner.
+    vec4 projected = vec4(0.0);
+    for (int i = 0; i < 4; ++i) {
+        int blocked = blockedAxes[i];
+        int target = (i & ~blocked) | (home & blocked);
+        if (blockedAxes[target] != 0) target = home;
+        projected[target] += weights[i];
+    }
+    weights = projected;
 }
 
 // Reconstruct diffuse irradiance from the six directional lobes at each tap.
