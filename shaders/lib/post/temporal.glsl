@@ -10,13 +10,14 @@ vec3 postFromYCoCg(vec3 color) {
 }
 
 // 逐个检验双线性足迹；轮廓之外的历史不能混入本次插值。
-bool postReadHistory(vec2 uv, float expectedDepth, bool sky, bool hand, out vec3 color) {
+bool postReadHistory(vec2 uv, float expectedDepth, float backgroundDepth, bool sky, bool hand, out vec3 color) {
     ivec2 size = textureSize(colortex13, 0);
     vec2 position = uv * vec2(size) - 0.5;
     ivec2 base = ivec2(floor(position));
     vec2 fraction = fract(position);
     vec3 sum = vec3(0.0);
     float total = 0.0;
+    float primaryCoverage = 0.0;
     for (int y = 0; y < 2; ++y) {
         for (int x = 0; x < 2; ++x) {
             ivec2 pixel = base + ivec2(x, y);
@@ -29,17 +30,21 @@ bool postReadHistory(vec2 uv, float expectedDepth, bool sky, bool hand, out vec3
             bool sameLayer = sky ? depth == 0.0 : depth > 0.0
                 && (sampleValue.a < 0.0) == hand
                 && abs(depth - expectedDepth) < max(0.08, expectedDepth * 0.015);
-            if (!sameLayer || any(isnan(sampleValue)) || any(isinf(sampleValue))) {
+            bool background = backgroundDepth >= 0.0 && sampleValue.a >= 0.0
+                && (backgroundDepth == 0.0 ? depth == 0.0
+                    : depth > 0.0 && abs(depth - backgroundDepth) < max(0.08, backgroundDepth * 0.015));
+            if ((!sameLayer && !background) || any(isnan(sampleValue)) || any(isinf(sampleValue))) {
                 continue;
             }
             vec2 weights = mix(1.0 - fraction, fraction, vec2(x, y));
             float weight = weights.x * weights.y;
             sum += max(sampleValue.rgb, vec3(0.0)) * weight;
             total += weight;
+            if (sameLayer) primaryCoverage += weight;
         }
     }
     color = sum / max(total, EPSILON);
-    return total > 0.25;
+    return total > 0.25 && primaryCoverage > 0.05;
 }
 
 // 静止镜头的轮廓像素可同时覆盖远近两个表面。发生深度切换时，只在
@@ -66,6 +71,31 @@ bool postReadStationaryEdge(ivec2 pixel, ivec2 base, vec2 fraction, out vec3 col
     return false;
 }
 
+// 手持层独立保存历史。检查它周围的世界轮廓时使用同像素的原生世界深度。
+float postWorldSampleDepth(ivec2 pixel) {
+    float depth = texelFetch(depthtex0, pixel, 0).r;
+    if (depth < 0.56) {
+        float scene = texelFetch(depthtex2, pixel, 0).r;
+        if (scene > depth + 0.00001) return scene;
+    }
+    return depth;
+}
+
+// 邻域内有遮挡边界时，覆盖率随近物运动；远层提供轮廓另一侧的颜色。
+// 原生深度在投影平面内线性变化，成对采样可排除倾斜地面和掠射水面。
+vec2 postDepthEndpoints(ivec2 pixel, ivec2 last, float centre) {
+    const ivec2 directions[4] = ivec2[4](ivec2(1, 0), ivec2(0, 1), ivec2(1, 1), ivec2(1, -1));
+    vec2 endpoints = vec2(centre);
+    float curvature = 0.0;
+    for (int i = 0; i < 4; ++i) {
+        float a = postWorldSampleDepth(clamp(pixel + directions[i], ivec2(0), last));
+        float b = postWorldSampleDepth(clamp(pixel - directions[i], ivec2(0), last));
+        endpoints = vec2(min(endpoints.x, min(a, b)), max(endpoints.y, max(a, b)));
+        curvature = max(curvature, abs((a - centre) + (b - centre)));
+    }
+    return curvature > max(0.0000002, (endpoints.y - endpoints.x) * 0.1) ? endpoints : vec2(centre);
+}
+
 vec3 postTemporalResolve(ivec2 pixel, vec2 uv, bool valid, out float storedDepth) {
     float depth = texelFetch(depthtex0, pixel, 0).r;
     bool sky = depth >= 0.999999;
@@ -90,8 +120,22 @@ vec3 postTemporalResolve(ivec2 pixel, vec2 uv, bool valid, out float storedDepth
         return centre;
     }
     vec3 previous = postPreviousPosition(uv, depth);
+    float backgroundDepth = -1.0;
+    vec2 resolution = vec2(textureSize(colortex0, 0));
+    bool moving = length(cameraPosition - previousCameraPosition) > 0.0001
+        || length((uv - previous.xy) * resolution) >= 0.05;
     if (hand) {
         previous = vec3(uv, abs(storedDepth));
+    } else if (moving) {
+        vec2 endpoints = postDepthEndpoints(pixel, last, depth);
+        float closest = postLinearDepth(endpoints.x);
+        float farthest = postLinearDepth(endpoints.y);
+        if (farthest - closest > max(0.08, closest * 0.025)) {
+            sky = false;
+            storedDepth = closest;
+            previous = postPreviousPosition(uv, endpoints.x);
+            backgroundDepth = endpoints.y >= 0.999999 ? 0.0 : postPreviousPosition(uv, endpoints.y).z;
+        }
     }
     if (any(lessThan(previous.xy, vec2(0.0))) || any(greaterThan(previous.xy, vec2(1.0)))) {
         return centre;
@@ -99,7 +143,7 @@ vec3 postTemporalResolve(ivec2 pixel, vec2 uv, bool valid, out float storedDepth
     ivec2 size = textureSize(colortex0, 0);
     float velocity = length((uv - previous.xy) * vec2(size));
     vec3 history;
-    if (!postReadHistory(previous.xy, previous.z, sky, hand, history)) {
+    if (!postReadHistory(previous.xy, previous.z, backgroundDepth, sky, hand, history)) {
         if (hand || velocity >= 0.05 || length(cameraPosition - previousCameraPosition) > 0.0001
             || !postReadStationaryEdge(pixel, base, fraction, history)) return centre;
     }
