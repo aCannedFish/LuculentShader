@@ -3,7 +3,7 @@
 #include "/lib/uniforms.glsl"
 #include "/lib/rt/world_geometry.glsl"
 layout(local_size_x = 128) in;
-const ivec3 workGroups = ivec3(4096, 1, 1);
+const ivec3 workGroups = ivec3(8192, 1, 1);
 
 #include "/lib/rt/world_faces.glsl"
 
@@ -24,17 +24,17 @@ void main() {
             for (int x = first.x; x <= last.x; ++x) {
                 ivec3 bin = ivec3(x, y, z);
                 uint tile = wlFindLit(bin >> 2, bank);
-                if (tile >= wlTileCount)
+                if (tile >= wlTileCount || !wlSupportsBin(tile, bank, bin))
                     continue;
                 uint addr = wlBinAddress(tile, bin);
                 uint node = atomicAdd(wlCounts[5], 1u);
                 if (node >= wlBinLinkLimit) {
-                    atomicOr(wlMissingGeometry[tile], 1u);
+                    wlInvalidateBins(tile, bank, wlBinBox(bin & 3, bin & 3));
                     atomicOr(wlCounts[7], 16u);
                 } else
                     wlBinLinks[node] = uvec2(atomicExchange(wlBinHeads[addr], node + 1u), id);
             }
         }
     }
-    wlAddSurfaceReceivers(lo, hi);
+    wlAddSurfaceReceivers(lo, hi, (tri.flags & 19u) != 0u);
 }

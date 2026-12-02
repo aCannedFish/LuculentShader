@@ -22,17 +22,17 @@ uint wlSpriteState(RtTriangle tri) {
     uint end = uint(last.x) + (uint(last.y) << 16u);
     uint slot = wlHash(key ^ wlHash(end)) & (wlSpriteCount - 1u);
     for (int n = 0; n < 4; ++n) {
-        uvec4 proof = wlSpriteProof[slot];
+        uvec4 proof = wlGetSpriteProof(slot);
         if (proof.x == key && proof.y == end) {
             if (proof.w != uint(frameCounter))
-                atomicExchange(wlSpriteProof[slot].w, uint(frameCounter));
+                atomicExchange(wlSpriteWord(slot, 3), uint(frameCounter));
             return proof.z;
         }
         if (proof.x == 0u) {
-            uint previous = atomicCompSwap(wlSpriteProof[slot].x, 0u, key);
+            uint previous = atomicCompSwap(wlSpriteWord(slot, 0), 0u, key);
             if (previous == 0u) {
-                wlSpriteProof[slot].y = end;
-                wlSpriteProof[slot].w = uint(frameCounter);
+                wlSpriteWord(slot, 1) = end;
+                wlSpriteWord(slot, 3) = uint(frameCounter);
                 return 0u;
             }
             // Concurrent requests for the same rectangle settle next frame.
@@ -47,7 +47,7 @@ uint wlSpriteState(RtTriangle tri) {
 // Confirm the three distinct lattice corners, their common plane, both UV
 // extents and opaque sprite coverage before replacing a native triangle.
 bool wlStoreFace(RtTriangle tri, uint spriteState) {
-    if ((tri.flags & 7u) != 0u || tri.actorAlpha != 0u || gCaster[0] > 1.5)
+    if ((tri.flags & 23u) != 0u || tri.actorAlpha != 0u || gCaster[0] > 1.5)
         return false;
     if ((spriteState & wlOpaqueSpriteBit) == 0u || unpackUnorm4x8(tri.tint).a < 0.999)
         return false;
@@ -74,22 +74,39 @@ bool wlStoreFace(RtTriangle tri, uint spriteState) {
     if (slot >= wlReceiverCount)
         return false;
     uint mask = (15u ^ corners) << uint(4 * axis);
-    if (atomicOr(wlFaceMasks[slot], mask) == 0u)
-        wlFaceList[atomicAdd(wlCounts[10], 1u)] = slot;
+    // The upper mask certifies the current eye side separately from light-ray
+    // blockers. Only a fully present, opaque terrain draw can hide a receiver.
+    vec3 toEye = fract(cameraPosition) + gbufferModelViewInverse[3].xyz - tri.a;
+    if (gViewOccluder[0] != 0 && gViewOccluder[1] != 0 && gViewOccluder[2] != 0
+        && gCaster[0] < 0.5 && dot(cross(tri.ab, tri.ac), toEye) > 0.002
+        && dot(gCasterNormal[0], toEye) > 0.002) mask |= mask << 12u;
+    if ((atomicOr(wlFaceMaskWord(slot), mask) & 4095u) == 0u)
+        wlFaceSlotWord(atomicAdd(wlCountWord(10), 1u)) = slot;
     return true;
 }
 // Test the actual submitted triangle bounds against last frame's emitting
 // neighbourhoods. New light regions wait one draw for their visibility data.
 bool wlTouchesLight(vec3 lo, vec3 hi) {
     ivec3 camera = ivec3(floor(cameraPosition));
-    ivec3 a = (camera + ivec3(floor(lo - 0.001))) >> 3;
-    ivec3 b = (camera + ivec3(floor(hi + 0.001))) >> 3;
+    ivec3 firstBin = (camera + ivec3(floor(lo - 0.001))) >> 1;
+    ivec3 lastBin = (camera + ivec3(floor(hi + 0.001))) >> 1;
+    ivec3 a = firstBin >> 2;
+    ivec3 b = lastBin >> 2;
     uint bank = 1u - (uint(frameCounter) & 1u);
-    for (int z = a.z; z <= b.z; ++z)
-        for (int y = a.y; y <= b.y; ++y)
-            for (int x = a.x; x <= b.x; ++x)
-                if (wlFindLit(ivec3(x, y, z), bank) < wlTileCount)
-                    return true;
+    for (int z = a.z; z <= b.z; ++z) {
+        for (int y = a.y; y <= b.y; ++y) {
+            for (int x = a.x; x <= b.x; ++x) {
+                ivec3 tile = ivec3(x, y, z);
+                uint slot = wlFindLit(tile, bank);
+                if (slot >= wlTileCount) continue;
+                uvec2 mask = wlReadSupport(bank * wlTileCount + slot);
+                if (all(equal(mask, uvec2(~0u)))) return true;
+                ivec3 first = max(firstBin - tile * 4, ivec3(0));
+                ivec3 last = min(lastBin - tile * 4, ivec3(3));
+                if (any(notEqual(mask & wlBinBox(first, last), uvec2(0u)))) return true;
+            }
+        }
+    }
     return false;
 }
 
@@ -97,23 +114,30 @@ bool wlTouchesLight(vec3 lo, vec3 hi) {
 // the touched tiles so moved occluders invalidate matching irradiance records.
 void wlStoreTriangle(RtTriangle tri, vec3 lo, vec3 hi) {
     if ((tri.flags & 4u) != 0u) {
-        wlAddSurfaceReceivers(lo, hi);
+        wlAddSurfaceReceivers(lo, hi, true);
         return;
     }
     bool actor = (tri.flags & 1u) != 0u;
     uint spriteState = actor ? 0u : wlSpriteState(tri);
     if (wlStoreFace(tri, spriteState))
         return;
-    uint id = atomicAdd(wlCounts[4], 1u);
+    // The geometry may be irregular while its complete native sprite is
+    // opaque. Its exact triangle intersection needs no subsequent alpha read.
+    if ((tri.flags & 3u) == 0u && (spriteState & wlOpaqueSpriteBit) != 0u &&
+        unpackUnorm4x8(tri.tint).a >= 0.999)
+        tri.flags |= 8u;
+    uint id = atomicAdd(wlCountWord(4), 1u);
     bool stored = id < wlTriangleLimit;
     if (stored)
         wlTriangles[id] = tri;
     else
-        atomicOr(wlCounts[7], 8u);
+        atomicOr(wlCountWord(7), 8u);
 
     ivec3 camera = ivec3(floor(cameraPosition));
-    ivec3 a = (camera + ivec3(floor(lo - 0.001))) >> 3;
-    ivec3 b = (camera + ivec3(floor(hi + 0.001))) >> 3;
+    ivec3 firstBin = (camera + ivec3(floor(lo - 0.001))) >> 1;
+    ivec3 lastBin = (camera + ivec3(floor(hi + 0.001))) >> 1;
+    ivec3 a = firstBin >> 2;
+    ivec3 b = lastBin >> 2;
     uint bank = 1u - (uint(frameCounter) & 1u);
     ivec3 vertex = camera * 32 + ivec3(round(tri.a * 32.0));
     uvec3 shape = uvec3(ivec3(round(tri.ab * 32.0))) ^ (uvec3(ivec3(round(tri.ac * 32.0))) * 127u);
@@ -137,9 +161,12 @@ void wlStoreTriangle(RtTriangle tri, vec3 lo, vec3 hi) {
                 uint tile = wlFindLit(ivec3(x, y, z), bank);
                 if (tile >= wlTileCount)
                     continue;
-                atomicAdd(wlGeometryHash[tile], wlHash(signature));
-                if (!stored)
-                    atomicOr(wlMissingGeometry[tile], 1u);
+                atomicAdd(wlGeometryHashWord(tile), wlHash(signature));
+                if (!stored) {
+                    ivec3 origin = ivec3(x, y, z) * 4;
+                    wlInvalidateBins(tile, bank, wlBinBox(max(firstBin - origin, ivec3(0)),
+                                                         min(lastBin - origin, ivec3(3))));
+                }
             }
         }
     }

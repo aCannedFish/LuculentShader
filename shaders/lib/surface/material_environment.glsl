@@ -21,7 +21,9 @@ float reflectionSkyLightWeight(float skyLevel) {
 // geometry is off screen. It never fabricates an unoccluded solar highlight.
 vec3 materialAmbientEnvironment(vec3 directionWorld, vec2 lmCoord, vec3 viewPosition) {
     vec3 local = blockLightRadiance(lmCoord);
-#if ENABLE_COLOURED_LIGHTING == 1
+#if ENABLE_COLOURED_LIGHTING == 1 && defined(WL_TERRAIN_RECEIVER)
+    local = wlTerrainIrradiance;
+#elif ENABLE_COLOURED_LIGHTING == 1
     vec3 world = (gbufferModelViewInverse * vec4(viewPosition,1.0)).xyz + cameraPosition;
     local = wlSurface(world, directionWorld);
 #endif

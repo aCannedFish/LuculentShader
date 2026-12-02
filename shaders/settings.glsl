@@ -642,7 +642,7 @@ const float shadowIntervalSize = 0.125;
 #define COLOURED_LIGHT_INTENSITY 1.0 // [0.0 0.5 0.75 1.0]
 #if ENABLE_COLOURED_LIGHTING == 1 || GI_QUALITY > 0
 /*
-const int colortex8Format = RGBA16F;
+const int colortex8Format = RGBA32F;
 const int colortex10Format = RGBA32F;
 const int colortex11Format = RGBA8;
 */

@@ -1,3 +1,4 @@
+#define WL_RAW_SHADOW_WRITE
 /* Record only submitted transparent triangles, with their real connectivity,
  * before shadow rasterization. Ordinary shadow primitives pass through once.
  */
@@ -19,6 +20,7 @@ flat in int gWaterFaceParity[];
 in float gCaster[];
 in vec3 gNativePosition[];
 flat in int gTransparentTriangle[];
+flat in int gViewOccluder[];
 
 out vec2 vTexCoord;
 out vec4 vColor;

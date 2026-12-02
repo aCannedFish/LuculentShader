@@ -1,3 +1,4 @@
+#define WL_RAW_RASTER_READ
 // Water optical stage 9: reflected radiance.
 /* RENDERTARGETS: 15 */
 #define SIMPLE_VARYING in

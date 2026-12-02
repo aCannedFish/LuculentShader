@@ -1,3 +1,4 @@
+#define WL_RAW_RASTER_READ
 #include "/settings.glsl"
 #include "/lib/uniforms.glsl"
 #include "/lib/atmosphere/clouds_water.glsl"

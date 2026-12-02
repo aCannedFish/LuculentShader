@@ -1,3 +1,4 @@
+#define WL_RAW_RASTER_READ
 // Resolve the underwater exit before the independent air-side water programs.
 /* RENDERTARGETS: 7 */
 #include "/lib/water/native_optics.glsl"

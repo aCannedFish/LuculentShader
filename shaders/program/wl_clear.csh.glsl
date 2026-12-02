@@ -2,9 +2,9 @@
 #include "/settings.glsl"
 #include "/lib/uniforms.glsl"
 #include "/lib/rt/world_geometry.glsl"
-#include "/lib/rt/world_cache.glsl"
+#include "/lib/rt/receiver_queue.glsl"
 layout(local_size_x = 128) in;
-const ivec3 workGroups = ivec3(4096, 1, 1);
+const ivec3 workGroups = ivec3(8192, 1, 1);
 uniform sampler2D rtBlockAtlas;
 
 // Recheck each recently used sprite rectangle against this frame's native
@@ -46,6 +46,7 @@ void main() {
         wlSourceBounds[i] = uvec2(0u);
         wlSourceBoundsZ[i] = 0u;
     }
+    if (i < 8u * wlTileCount) wlShadeMasks[i] = uvec2(0u);
     if (i < wlReceiverCount) {
         wlReceiverKeys[i] = 0u;
         wlFaceMasks[i] = 0u;
@@ -53,12 +54,13 @@ void main() {
     if (i < wlTileCount) {
         wlSourceTiles[i] = uvec2(0u);
         wlGeometryHash[i] = 0u;
-        wlSourceHash[i] = 0u;
+        wlSourceHash[i] = uvec2(0u);
         wlLitKeys[bank * wlTileCount + i] = 0u;
+        wlSupport[bank * wlTileCount + i] = uvec2(0u);
         if (frameCounter <= 1)
             wlLitKeys[(1u - bank) * wlTileCount + i] = 0u;
         wlGroupHeads[i] = 0u;
-        wlGroupOverflow[i] = 0u;
+        wlGroupFlags[i] = 0u;
         wlMissingGeometry[i] = 0u;
         // Only last frame's lit tiles can receive geometry this frame.
         if (frameCounter > 1 && i < min(wlCounts[2u + 1u - bank], wlTileCount)) {

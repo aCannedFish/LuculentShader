@@ -33,9 +33,15 @@ void rtCaptureTriangle() {
     tri.uvB = packUnorm2x16(uvOffset + uvScale * gTexCoord[1]);
     tri.uvC = packUnorm2x16(uvOffset + uvScale * gTexCoord[2]);
     vec4 tint = (gColor[0] + gColor[1] + gColor[2]) / 3.0;
+    // On opaque/cutout terrain separateAo puts vertex occlusion in alpha.
+    // Raster coverage and ray visibility both come from the sprite's alpha.
+    // Translucent materials and actors keep their actual draw opacity.
+    if (isOpaqueTerrainStage()) tint.a = 1.0;
     vec2 levels = (gCasterLight[0] + gCasterLight[1] + gCasterLight[2]) / 3.0;
     bool actor = isActorStage();
     tri.flags = (uint(fluid) << 2u) | uint(actor) | (uint(abs(gCaster[0] - 2.0) < 0.1) << 1u);
+    // Non-opaque forward receivers keep the early world-light field.
+    if (isTranslucentTerrainStage()) tri.flags |= 16u;
     tri.actorAlpha = actor ? 0u : gEmitterCell[0];
     if (actor) {
         // Entity skins use the draw's own texture. Cache a barycentric alpha

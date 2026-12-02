@@ -44,3 +44,6 @@ Luculent RT 的实现依据以下公开资料独立编写。
 - [voxel-base](https://github.com/gri573/voxel-base)、[Rethinking Voxels](https://github.com/gri573/rethinking-voxels) 与 [Photon](https://github.com/sixthsurge/photon)，用于比较 Minecraft 原生几何捕获、射线可见性和体素彩光传播。
 - [RTX Remix 光照](https://docs.omniverse.nvidia.com/kit/docs/rtx_remix/latest/docs/runtimeinterface/renderingtab/remix-runtimeinterface-rendering-lighting.html)与[降噪](https://docs.omniverse.nvidia.com/kit/docs/rtx_remix/latest/docs/runtimeinterface/renderingtab/remix-runtimeinterface-rendering-denoising.html)，用于对照面积光源、遮挡和时域稳定性。
 - [SEUS PTGI](https://www.sonicether.com/seus/) 与 [Complementary Reimagined](https://github.com/ComplementaryDevelopment/ComplementaryReimagined)，用于比较屏外光照、时域累积和色调映射。
+
+- [Kappa Shader](https://modrinth.com/shader/kappa-shader)，用于对照当前可见受光面请求和间接光采样预算。
+- [RTXDI 实现说明](https://github.com/NVIDIA-RTX/RTXDI/blob/main/Doc/Integration.md) 与 [NVIDIA 光追实践](https://developer.nvidia.com/blog/best-practices-using-nvidia-rtx-ray-tracing/)，用于对照世界光源分组、时域复用和邻近线程的访问局部性。

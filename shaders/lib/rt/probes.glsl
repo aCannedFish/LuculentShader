@@ -12,9 +12,11 @@ struct RtProbe {
 };
 layout(std430, binding = 1) buffer RtIrradiance {
     RtProbe rtProbes[2048];
-    // Ring-addressed by the receiver air cell. xyz store its world identity,
-    // geometry signature and eight four-bit transmittances. w stamps validity.
-    uvec4 rtProbeLinks[131072];
+    // The 64 cells in a workgroup share geometry, probe endpoints and age.
+    // Only their visibility samples differ. Keep the world key exact on reuse.
+    ivec4 rtLinkGroups[2048];
+    uint rtLinkSignatures[2048];
+    uint rtProbeLinks[131072];
 };
 
 int rtProbeIndex(ivec3 key) {

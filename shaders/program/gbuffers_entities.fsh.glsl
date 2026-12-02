@@ -1,3 +1,4 @@
+#define WL_RAW_RASTER_READ
 #include "/lib/surface/opaque_targets.glsl"
 #define SIMPLE_VARYING in
 layout(location=0) out vec4 fullOut0;

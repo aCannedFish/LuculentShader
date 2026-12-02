@@ -1,3 +1,4 @@
+#define WL_RAW_RASTER_READ
 #define SIMPLE_VARYING in
 layout(location=0) out vec4 fullOut0;
 layout(location=1) out vec4 fullOut1;
@@ -42,6 +43,44 @@ const bool colortex0MipmapEnabled = false;
 uniform sampler2D colortex15;
 uniform sampler2D depthtex2;
 #include "/lib/lighting/ambient_occlusion.glsl"
+#include "/lib/rt/terrain_lighting_data.glsl"
+uniform sampler2D colortex8;
+uniform sampler2D colortex10;
+
+#if ENABLE_COLOURED_LIGHTING == 1 && DEBUG_VIEW == 0
+// Restore the same local radiance, including its effect on the ambient floor.
+// The draw has already resolved all other material and atmosphere components.
+vec3 wlTerrainLightCorrection(ivec2 pixel, out vec3 indirectCorrection) {
+    WlLateTerrain p = wlReadTerrain(texelFetch(colortex8, pixel, 0), texelFetch(colortex10, pixel, 0));
+    vec3 world = viewToAbsoluteWorld(p.position);
+    uvec4 receivers;
+    vec4 weights;
+    wlSurfaceSamples(world, p.geometric, receivers, weights);
+    vec3 local = wlIrradianceAtSamples(p.normal, receivers, weights);
+    vec3 increase = local * (COLOURED_LIGHT_INTENSITY * p.localAo);
+    vec3 reducesFloor = min(max(luma(increase), 0.0), p.floorValue) * p.diffuse;
+    vec3 environment = vec3(0.0);
+    vec3 highlight = vec3(0.0);
+#if ENABLE_MATERIAL_REFLECTIONS == 1
+    vec4 physical = texelFetch(colortex14, pixel, 0);
+    if (max(physical.r, max(physical.g, physical.b)) > 0.0001 && MATERIAL_REFLECTION_STRENGTH > 0.0) {
+        vec3 view = normalize(mat3(gbufferModelViewInverse) * -p.position);
+        SurfaceMaterial material;
+        material.f0 = physical.rgb;
+        material.roughness = max(physical.a, MATERIAL_GLOSS_ROUGHNESS);
+        material.metallic = max(texelFetch(colortex2, pixel, 0).a, 0.0);
+        environment = local * materialSurfaceWeight(material, physical.a, dot(p.normal, view));
+        float anisotropy = MATERIAL_ANISOTROPY * (1.0 - material.roughness);
+        highlight = wlGlossFromSamples(material, p.normal, p.tangent, view, world, anisotropy, receivers, weights);
+        environment *= MATERIAL_REFLECTION_STRENGTH;
+        highlight *= MATERIAL_REFLECTION_STRENGTH;
+    }
+#endif
+    float transmission = 1.0 - getFogFactor(length(p.position));
+    indirectCorrection = (environment - reducesFloor) * transmission;
+    return (increase * p.diffuse + highlight) * transmission + indirectCorrection;
+}
+#endif
 
 void main() {
     vec2 uv = gl_FragCoord.xy / vec2(viewWidth, viewHeight);
@@ -51,8 +90,22 @@ void main() {
     float preHandDepth = texelFetch(depthtex2, ivec2(gl_FragCoord.xy), 0).r;
     bool viewmodel = depth != preHandDepth;
     float ambientVisibility = 1.0;
+    vec3 indirectCorrection = vec3(0.0);
+#if ENABLE_COLOURED_LIGHTING == 1 && DEBUG_VIEW == 0
+    float baseTag = viewmodel ? worldSource.a : opaque.a;
+    if (wlHasTerrainLight(baseTag)) {
+        vec3 localDelta = wlTerrainLightCorrection(ivec2(gl_FragCoord.xy), indirectCorrection);
+        worldSource.rgb += localDelta;
+        worldSource.a -= wlTerrainTagOffset;
+        if (!viewmodel) {
+            opaque.rgb += localDelta;
+            opaque.a -= wlTerrainTagOffset;
+        }
+    }
+#endif
 #if SSAO_QUALITY > 0
     vec4 indirect = texelFetch(colortex4, ivec2(gl_FragCoord.xy), 0);
+    indirect.rgb = max(indirect.rgb + indirectCorrection, vec3(0.0));
     if (preHandDepth < 0.999999 && indirect.a > 0.5
         && any(greaterThan(indirect.rgb, vec3(0.00001)))) {
         vec3 receiverNormal = viewmodel ? aoGeometricNormal(ivec2(gl_FragCoord.xy), screenToView(uv, preHandDepth))
@@ -88,6 +141,7 @@ void main() {
             if (other <= 1.0 && texelFetch(depthtex0, neighbour, 0).r != texelFetch(depthtex2, neighbour, 0).r) {
                 other = texelFetch(colortex15, neighbour, 0).a;
             }
+            if (wlHasTerrainLight(other)) other -= wlTerrainTagOffset;
             if (other >= 9.0 && other <= 14.0 && other != sourceTag) crease |= 1 << i;
         }
     }

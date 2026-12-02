@@ -6,9 +6,33 @@
 #include "/lib/rt/dirty.glsl"
 layout(local_size_x = 4, local_size_y = 4, local_size_z = 4) in;
 const ivec3 workGroups = ivec3(16, 8, 16);
-shared uint groupSignature;
+const uint reuseLinks = 0u;
+const uint clearLinks = 1u;
+const uint traceLinks = 2u;
+shared uint linkAction;
 shared uint validCorners;
+shared uint unoccludedLinks;
 shared vec3 endpoints[8];
+
+// An empty indexed macrocell contains no native triangles. When the box of
+// every receiver and valid endpoint lies in such cells, every segment inside
+// it is unobstructed. Unknown, incomplete and out-of-volume paths use the DDA.
+bool rtEmptyLinkBounds(vec3 low, vec3 high) {
+    if (rtFrame != uint(frameCounter) + 1u || (rtOverflow & 2u) != 0u) return false;
+    ivec3 first = rtBin(low);
+    ivec3 last = rtBin(high);
+    if (!rtInGrid(first) || !rtInGrid(last)) return false;
+    first /= 4;
+    last /= 4;
+    for (int z = first.z; z <= last.z; ++z) {
+        for (int y = first.y; y <= last.y; ++y) {
+            for (int x = first.x; x <= last.x; ++x) {
+                if (rtMacro[x + 8 * (y + 4 * z)] != 0u) return false;
+            }
+        }
+    }
+    return true;
+}
 
 // Reuse links only while the same enclosing geometry and probe positions are
 // present. Ignore irradiance changes: they cannot alter path visibility.
@@ -21,12 +45,18 @@ void main() {
     if (index == 0u) {
         uint signature = rtPositionHash(base);
         uint valid = 0u;
+        uint clearMask = 0u;
+        vec3 low = vec3(base * 4 + 2 - cameraCell) + 0.5;
+        vec3 high = low + 3.0;
         for (int i = 0; i < 8; ++i) {
             ivec3 key = base + rtProbeCorner(i);
             int slot = rtProbeIndex(key);
             if (rtProbeValid(key, slot)) {
                 valid |= 1u << uint(i);
+                clearMask |= 15u << uint(4 * i);
                 endpoints[i] = rtProbeRelative(key, slot, cameraCell);
+                low = min(low, endpoints[i]);
+                high = max(high, endpoints[i]);
                 ivec3 relocated = ivec3(floor(endpoints[i])) + cameraCell;
                 signature = rtMixBits(signature ^ rtPositionHash(relocated));
             }
@@ -37,17 +67,27 @@ void main() {
         if (any(greaterThanEqual(edge, rtExtent / 2 - 5))) {
             signature ^= rtPositionHash(cameraCell);
         }
-        groupSignature = signature ^ valid ^ rtMixBits(rtOverflow);
+        signature ^= valid ^ rtMixBits(rtOverflow);
+        int group = rtProbeIndex(base);
+        ivec4 previous = rtLinkGroups[group];
+        int stamp = frameCounter + 1;
+        bool reusable = all(equal(previous.xyz, base)) && rtLinkSignatures[group] == signature
+            && previous.w > 0 && previous.w < stamp && stamp - previous.w <= 32;
+        if (reusable) {
+            linkAction = reuseLinks;
+        } else {
+            linkAction = valid == 0u || rtEmptyLinkBounds(low, high) ? clearLinks : traceLinks;
+            rtLinkSignatures[group] = signature;
+        }
+        rtLinkGroups[group] = ivec4(base, stamp);
         validCorners = valid;
+        unoccludedLinks = clearMask;
     }
     barrier();
+    if (linkAction == reuseLinks) return;
     int slot = rtProbeLinkIndex(cell);
-    uint key = rtPositionHash(cell);
-    uvec4 previous = rtProbeLinks[slot];
-    uint stamp = uint(frameCounter) + 1u;
-    if (previous.x == key && previous.y == groupSignature && previous.w > 0u
-        && previous.w < stamp && stamp - previous.w <= 32u) {
-        rtProbeLinks[slot].w = stamp;
+    if (linkAction == clearLinks) {
+        rtProbeLinks[slot] = unoccludedLinks;
         return;
     }
     vec3 origin = vec3(cell - cameraCell) + 0.5;
@@ -61,6 +101,6 @@ void main() {
         float transmission = dot(transfer, vec3(0.2126, 0.7152, 0.0722));
         links |= uint(round(clamp(transmission, 0.0, 1.0) * 15.0)) << uint(4 * i);
     }
-    rtProbeLinks[slot] = uvec4(key, groupSignature, links, stamp);
+    rtProbeLinks[slot] = links;
 #endif
 }

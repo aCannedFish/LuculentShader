@@ -1,3 +1,14 @@
+#define WL_RAW_RASTER_READ
+#define WL_TERRAIN_RECEIVER
+#include "/settings.glsl"
+#if ENABLE_COLOURED_LIGHTING == 1 && DEBUG_VIEW == 0
+#define WL_RECORD_TERRAIN_LIGHT
+bool wlDeferTerrain;
+vec3 wlDeferredDiffuse;
+vec3 wlDeferredTangent = vec3(1.0, 0.0, 0.0);
+float wlDeferredFloor;
+float wlDeferredOcclusion;
+#endif
 #include "/lib/surface/opaque_targets.glsl"
 #define SIMPLE_VARYING in
 SIMPLE_VARYING float vChunkFade;
@@ -94,6 +105,7 @@ layout(location=4) out vec4 fullOut4;
 #include "/lib/surface/pbr_surface_terrain.glsl"
 
 #include "/lib/water_plant_surface.glsl"
+#include "/lib/rt/terrain_lighting_data.glsl"
 
 // Tag only genuinely axis-aligned raster faces. Derivatives are taken before
 // alpha rejection, so a cutout or an adjacent stair cannot tilt this plane.
@@ -123,15 +135,17 @@ void main() {
      * albedo（反照率）的物理含义是"表面反射了多少比例的光"，
      * 它与"光照"是相乘的关系 —— 这就是为什么光照模型里到处都乘 albedo。
      */
+    vec2 atlasDx = dFdx(vTexCoord);
+    vec2 atlasDy = dFdy(vTexCoord);
     vec2 materialUv = pbrParallaxUv(vTexCoord, vViewPos,
         safeNormalize(vNormalView, vec3(0.0, 1.0, 0.0)), vPbrTile);
-    vec4 texel = texture(gtexture, materialUv);
+    vec4 texel = textureGrad(gtexture, materialUv, atlasDx, atlasDy);
     vec4 albedo = vec4(texel.rgb * vColor.rgb, texel.a);
     // separateAo 把原版环境遮蔽放在顶点 alpha，材质 alpha 保持贴图值。
     float occlusion = clamp(vColor.a, 0.0, 1.0);
     // 光照在相同的线性空间中计算；透明度保持原值。
     albedo.rgb = toLinearSpace(albedo.rgb);
-    LabPbrMaterial pbr = readPbrSurface(albedo.rgb, materialUv);
+    LabPbrMaterial pbr = readPbrSurface(albedo.rgb, materialUv, atlasDx, atlasDy);
     vec3 pbrNormal = pbrSurfaceNormal(safeNormalize(vNormalView, vec3(0.0, 1.0, 0.0)),
         vViewPos, vTexCoord, pbr.tangentNormal);
 
@@ -185,6 +199,15 @@ void main() {
     float material = MAT_SOLID;
     // Wettable geometry is classified by its actual face, before micro-normal detail.
     vec3 normalWorld = normalize(mat3(gbufferModelViewInverse) * vNormalView);
+#if ENABLE_COLOURED_LIGHTING == 1 || GI_QUALITY > 0
+#ifdef WL_RECORD_TERRAIN_LIGHT
+    vec3 relativeCamera = (gbufferModelViewInverse * vec4(vViewPos, 1.0)).xyz;
+    // Keep all four tangent samples inside the earlier resident extent.
+    wlDeferTerrain = !wlKeepWorldLighting(relativeCamera, 2.0);
+#endif
+    wlPrepareTerrain(viewToAbsoluteWorld(vViewPos), normalWorld,
+        normalize(mat3(gbufferModelViewInverse) * normalView));
+#endif
     bool foliage = vEntityId.x >= 199.5 && vEntityId.x <= 205.5;
     bool special = vEntityId.x >= 99.5 && vEntityId.x < 199.5;
     if (foliage) material = MAT_FOLIAGE;
@@ -271,6 +294,18 @@ void main() {
     // negative porosity; positive values retain the metallic channel.
     fullOut2.a = pbr.metallic > 0.5 ? pbr.metallic : -pbr.porosity;
     fullOut3 = vec4(pbr.f0, sqrt(pbr.roughness));
+#ifdef WL_RECORD_TERRAIN_LIGHT
+    terrainLightPosition = vec4(0.0);
+    terrainLightDetail = vec4(0.0);
+    if (wlDeferTerrain) {
+        WlLateTerrain inputs = WlLateTerrain(vViewPos, normalWorld,
+            normalize(mat3(gbufferModelViewInverse) * normalView), wlDeferredTangent,
+            wlDeferredDiffuse, wlDeferredFloor, wlDeferredOcclusion);
+        wlPackTerrain(inputs, terrainLightPosition, terrainLightDetail);
+        fullOut0.a += wlTerrainTagOffset;
+        if (isOpaqueTerrainStage()) fullOut4.a += wlTerrainTagOffset;
+    }
+#endif
 
 }
 

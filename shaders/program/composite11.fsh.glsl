@@ -1,3 +1,4 @@
+#define WL_RAW_RASTER_READ
 // Water optical stage 11: surface and atmosphere composition.
 /* RENDERTARGETS: 0 */
 #define LUCULENT_WATER_COMPOSITION

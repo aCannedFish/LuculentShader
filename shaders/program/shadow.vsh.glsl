@@ -1,3 +1,4 @@
+#define WL_RAW_SHADOW_WRITE
 // The geometry stage passes these values through after recording complete
 // transparent triangles. Fragment-stage names remain unchanged.
 #define vTexCoord gTexCoord
@@ -16,7 +17,7 @@
 #ifndef SIMPLE_CONVENTIONAL_VOXEL_GLSL
 #define SIMPLE_CONVENTIONAL_VOXEL_GLSL
 // Capture near-field material and native geometry votes for probe visibility.
-#include "/lib/lighting/local_volume.glsl"
+#include "/lib/rt/native_cells.glsl"
 
 #if ENABLE_COLOURED_LIGHTING == 1 || GI_QUALITY > 0
 // 任一原生模型顶点不在立方体角点时，整格遮挡证据即失效；partial投票优先。
@@ -230,7 +231,13 @@ void waterCaptureFace(vec3 centre, vec3 normal, bool glass) {
 #endif
 }
 
+flat out int gViewOccluder;
+
 void main() {
+    gViewOccluder = int(isOpaqueTerrainStage() && !isCutoutTerrainStage());
+#if ENABLE_CHUNK_TRANSITION == 1 && defined(IRIS_FEATURE_FADE_VARIABLE)
+    if (mc_chunkFade >= 0.0 && mc_chunkFade < 1.0) gViewOccluder = 0;
+#endif
 #if ENABLE_COLOURED_LIGHTING == 1 || GI_QUALITY > 0
     vec3 lpvCentre = (shadowModelViewInverse * modelViewMatrix
         * vec4(vaPosition + nativeModelOffset(), 1.0)).xyz + cameraPosition + at_midBlock.xyz / 64.0;

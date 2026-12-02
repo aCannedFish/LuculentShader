@@ -5,25 +5,25 @@ void wlRegisterSource(ivec3 cell, uint level, uint rgb, vec3 vertexInCell) {
     uint key = wlKey(cell);
     uint hash = wlHash(key);
     uint slot = hash & (wlSourceCount - 1u);
-    for (uint n = 0u; n < wlProbeLimit; ++n) {
-        uint previous = atomicCompSwap(wlSources[slot].x, 0u, key);
+    for (uint n = 0u; n < wlProbeBudget(); ++n) {
+        uint previous = atomicCompSwap(wlSourceWord(slot, 0), 0u, key);
         if (previous == 0u || previous == key) {
-            atomicMax(wlSources[slot].y, level);
-            atomicMax(wlSources[slot].z, rgb);
+            atomicMax(wlSourceWord(slot, 1), level);
+            atomicMax(wlSourceWord(slot, 2), rgb);
             uvec3 q = uvec3(round(clamp(vertexInCell, 0.0, 1.0) * 16.0));
-            atomicOr(wlSourceBounds[slot].x, 1u << q.x);
-            atomicOr(wlSourceBounds[slot].y, 1u << q.y);
-            atomicOr(wlSourceBoundsZ[slot], 1u << q.z);
+            atomicOr(wlBoundWord(slot, 0), 1u << q.x);
+            atomicOr(wlBoundWord(slot, 1), 1u << q.y);
+            atomicOr(wlBoundZWord(slot), 1u << q.z);
             if (previous == 0u) {
-                uint index = atomicAdd(wlCounts[0], 1u);
-                wlSourceList[index] = slot;
+                uint index = atomicAdd(wlCountWord(0), 1u);
+                wlSourceSlotWord(index) = slot;
                 // The vertical section can be over 256 blocks above the camera.
                 // Store its absolute height separately from the local colour.
-                wlSources[slot].w = uint(cell.y);
+                wlSourceWord(slot, 3) = uint(cell.y);
             }
             return;
         }
         slot = (slot + wlProbeStride(hash)) & (wlSourceCount - 1u);
     }
-    atomicOr(wlCounts[7], 1u);
+    atomicOr(wlCountWord(7), 1u);
 }

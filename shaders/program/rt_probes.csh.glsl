@@ -29,7 +29,8 @@ bool beginProbe(ivec3 key, int index) {
     }
     uint lightTile = wlFindLit((key * 4 + 2) >> 3, uint(frameCounter) & 1u);
     if (lightTile < wlTileCount) {
-        uvec2 lighting = wlTileSignature[lightTile];
+        uvec3 lighting = wlTileSignature[lightTile].xyz;
+        signature ^= rtMixBits(lighting.z + 0x85ebca6bu);
         signature ^= wlHash(lighting.x) ^ wlHash(lighting.y + 1u);
     }
     bool dirty = !valid || signature != rtProbeSignatures[index];

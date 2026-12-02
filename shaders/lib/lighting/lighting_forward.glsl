@@ -188,7 +188,12 @@ vec3 surfaceAmbientAt(vec2 lmCoord, float occlusion, vec3 normalView, vec3 viewP
     float shape = 0.75 + 0.25 * max(normalWorld.y, 0.0);
     float contact = mix(0.55, 1.0, clamp(occlusion, 0.0, 1.0));
     float target = MIN_AMBIENT_LIGHT * shape * contact;
-    ambient += vec3(max(target - luma(ambient), 0.0));
+    float floorValue = max(target - luma(ambient), 0.0);
+#ifdef WL_RECORD_TERRAIN_LIGHT
+    wlDeferredFloor = floorValue;
+    wlDeferredOcclusion = localOcclusion;
+#endif
+    ambient += vec3(floorValue);
 #ifdef LUCULENT_CAPTURE_INDIRECT
     surfaceIndirectRadiance = max(ambient - localBlock * localOcclusion, vec3(0.0));
 #endif

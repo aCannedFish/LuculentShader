@@ -1,0 +1,123 @@
+"""Verify geometry and lighting SSBO projections against their authoritative std430 writers."""
+import argparse
+from functools import lru_cache
+from pathlib import Path
+import re
+
+# Scalar/vector entries in these arrays have their natural std430 alignment.
+width = {"uint":1,"int":1,"uvec2":2,"uvec4":4,"RtTriangle":16}
+alignment = width | {"RtTriangle":4}
+
+
+def layout(text,name):
+    declaration = re.search(r"\bbuffer "+name+r" \{([^}]+)\};",text,re.S)[1]
+    members = re.sub(r"//[^\n]*","",declaration)
+    info={}
+    start=0
+    size=0
+    for definition in members.split(";"):
+        if not definition.strip(): continue
+        shape,field,count = re.fullmatch(r"\s*(\w+)\s+(\w+)\[(\d*)\]\s*",definition).groups()
+        align=alignment[shape]
+        start=(start+align-1)//align*align
+        info[field]=(shape,start,width[shape],int(count) if count else 0)
+        size=start+width[shape]*int(count or 0)
+        start=size
+    return info,size
+
+
+def verify_reads(source,words,fields):
+    kinds="|".join(width)
+    pairs=re.findall(r"(?m)^#define (wlRead\w+)\(index\) (\w+)\[index\]$",source)
+    assert len(pairs)>=3
+    assert len({name for name, field in pairs})==len(pairs)
+    for name,field in pairs:
+        shape,offset,stride,_=fields[field]
+        body=re.search(r"\b("+kinds+r")\s+"+name+r"\(uint index\)\s*\{([^}]+)\}",source)
+        assert body[1]==shape, name
+        at=(f"{offset}u + " if offset else "")+("index" if stride==1 else f"{stride}u * index")
+        if stride==1:
+            value=f"{words}[{at}]"
+            value=f"int({value})" if shape=="int" else value
+            target=f"return {value};"
+        else:
+            vector=", ".join(f"{words}[first{(' + '+str(i)+'u') if i else ''}]" for i in range(stride))
+            target=f"uint first = {at}; return {shape}({vector});"
+        assert re.sub(r"\s","",target)==re.sub(r"\s","",body[2]), name
+
+
+def verify_shadow(source,geometry,fields,bins):
+    a=source.index("#ifdef WL_RAW_SHADOW_WRITE\n#define")
+    b=source.index("#endif",a)
+    raw,typed=source[a:b].split("#else")
+    outputs=re.findall(r"(?m)^#define (wl\w+Word)\(([^)]*)\) (wl\w+)\[\(i\)\](?:\[\(c\)\])?$",typed)
+    assert len(outputs) == 13
+    for accessor,arguments,target in outputs:
+        _,offset,stride,_=fields[target]
+        index=f"{offset}u + uint(i)" if stride==1 else f"{offset}u + {stride}u * uint(i) + uint(c)"
+        assert f"#define {accessor}({arguments}) wlIndexWords[{index}]" in raw, accessor
+    offset=fields["wlReceiverHeight"][1]
+    assert f"#define wlStoreHeight(i, y) wlIndexWords[{offset}u + uint(i)] = uint(y)" in raw
+    assert f"layout(offset = {bins['wlTriangles'][1]*4}) RtTriangle wlTriangles[];" in geometry
+
+
+def verify_programs(root):
+    """The compute passes keep typed writers and raw addressing stays stage-local."""
+    @lru_cache(maxsize=None)
+    def read(path):
+        return path.read_text(encoding="utf8")
+    stages=("WL_RAW_RASTER_READ","WL_RAW_SHADOW_WRITE")
+    directories=[root,root/"world1",root/"world-1"]
+    for folder in directories:
+        for entry in folder.iterdir():
+            if entry.suffix not in (".fsh",".vsh",".gsh",".csh"): continue
+            work=[entry]
+            seen=set()
+            markers=set()
+            while work:
+                name=work.pop()
+                if name in seen: continue
+                seen.add(name)
+                text=read(name)
+                markers.update(s for s in stages if f"#define {s}\n" in text)
+                for include in re.findall(r'^\s*#include\s+"([^"]+)"',text,re.M):
+                    work.append(root/include[1:] if include.startswith("/") else name.parent/include)
+            if entry.suffix==".csh":
+                assert not markers,entry
+            elif entry.name in ("shadow.vsh","shadow.gsh"):
+                assert markers=={stages[1]},entry
+            elif root/"lib/rt/world_lights.glsl" in seen and entry.stem!="shadow":
+                assert markers=={stages[0]},entry
+
+
+def verify(root):
+    rt=root/"lib/rt"
+    index=(rt/"world_lights.glsl").read_text(encoding="utf8")
+    cache=(rt/"world_cache.glsl").read_text(encoding="utf8")
+    geometry=(rt/"world_geometry.glsl").read_text(encoding="utf8")
+    properties=(root/"shaders.properties").read_text(encoding="utf8")
+    lookup,index_words=layout(index,"WorldLightIndex")
+    result,cache_words=layout(cache,"WorldLightCache")
+    bins,geometry_words=layout(geometry,"WorldLightGeometry")
+    assert result["wlLobes"][2]==2 and bins["wlTriangles"][2]==16
+    for binding,expected in ((4,index_words*4),(6,cache_words*4)):
+        if binding==6 and "wlContributions" in result:
+            limit=int(re.search(r"wlContributionLimit = (\d+)u;",cache)[1])
+            expected+=limit*2*16
+        assert int(re.search(r"(?m)^bufferObject\."+str(binding)+r"=(\d+)$",properties)[1])==expected
+    if "buffer WorldLightVisibility" in cache:
+        limit=int(re.search(r"wlContributionLimit = (\d+)u;",cache)[1])
+        assert int(re.search(r"(?m)^bufferObject\.8=(\d+)$",properties)[1])==limit*2*8
+    triangle_limit=int(re.search(r"wlTriangleLimit = (\d+)u;",geometry)[1])
+    assert int(re.search(r"(?m)^bufferObject\.5=(\d+)$",properties)[1])==geometry_words*4+triangle_limit*64
+    verify_reads(index,"wlIndexWords",lookup)
+    verify_reads(cache,"wlCacheWords",result)
+    verify_shadow(index,geometry,lookup,bins)
+    verify_programs(root)
+    print("Verified compute, raster and shadow views of the world-light buffers.")
+
+
+if __name__=="__main__":
+    parser=argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("shaders",nargs="?",type=Path,default=Path(__file__).resolve().parents[1]/"shaders")
+    verify(parser.parse_args().shaders.resolve())

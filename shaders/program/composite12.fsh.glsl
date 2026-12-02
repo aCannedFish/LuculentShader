@@ -1,3 +1,4 @@
+#define WL_RAW_RASTER_READ
 // TAA resolves HDR and publishes next-frame history plus camera state.
 /* RENDERTARGETS: 0,13 */
 layout(location=0) out vec4 sceneOut;

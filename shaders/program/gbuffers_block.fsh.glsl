@@ -1,3 +1,4 @@
+#define WL_RAW_RASTER_READ
 #include "/lib/surface/opaque_targets.glsl"
 #define SIMPLE_VARYING in
 layout(location=0) out vec4 fullOut0;
@@ -74,11 +75,13 @@ layout(location=4) out vec4 fullOut4;
 uniform int blockEntityId;
 
 void main() {
+    vec2 atlasDx = dFdx(vTexCoord);
+    vec2 atlasDy = dFdy(vTexCoord);
     vec2 materialUv = pbrParallaxUv(vTexCoord, vViewPos,
         safeNormalize(vNormalView, vec3(0.0, 1.0, 0.0)), vPbrTile);
-    vec4 albedo = texture(gtexture, materialUv) * vColor;
+    vec4 albedo = textureGrad(gtexture, materialUv, atlasDx, atlasDy) * vColor;
     albedo.rgb = toLinearSpace(albedo.rgb);
-    LabPbrMaterial pbr = readPbrSurface(albedo.rgb, materialUv);
+    LabPbrMaterial pbr = readPbrSurface(albedo.rgb, materialUv, atlasDx, atlasDy);
     vec3 pbrNormal = pbrSurfaceNormal(safeNormalize(vNormalView, vec3(0.0, 1.0, 0.0)),
         vViewPos, vTexCoord, pbr.tangentNormal);
     if (albedo.a < alphaTestRef) {

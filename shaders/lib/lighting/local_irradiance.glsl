@@ -10,7 +10,14 @@
 // fragment so stair treads, cutouts and panes retain their geometry.
 vec3 giSurfaceIrradiance(vec3 viewPosition, vec3 normalView) {
     vec3 normal = normalize(mat3(gbufferModelViewInverse) * normalView);
-    vec3 position = (gbufferModelViewInverse * vec4(viewPosition, 1.0)).xyz + normal * 0.025;
+    // Bump mapping changes the lobe weights below. Anchor the ray origin to
+    // the original terrain surface, even when a decoded normal points sideways.
+#ifdef WL_TERRAIN_RECEIVER
+    vec3 receiverNormal = wlTerrainGeometricNormal;
+#else
+    vec3 receiverNormal = normal;
+#endif
+    vec3 position = (gbufferModelViewInverse * vec4(viewPosition, 1.0)).xyz + receiverNormal * 0.025;
     ivec3 cameraCell = ivec3(floor(cameraPosition));
     vec3 relative = position + fract(cameraPosition);
     ivec3 cell = cameraCell + ivec3(floor(relative));
@@ -20,8 +27,10 @@ vec3 giSurfaceIrradiance(vec3 viewPosition, vec3 normalView) {
     float coverage = smoothstep(0.0, 2.0, min(border.x, min(border.y, border.z)));
     if (coverage <= 0.0) return vec3(0.0);
 
-    uvec4 record = rtProbeLinks[rtProbeLinkIndex(cell)];
-    if (record.w != uint(frameCounter) + 1u) return vec3(0.0);
+    ivec3 base = rtProbeBase(cell);
+    ivec4 group = rtLinkGroups[rtProbeIndex(base)];
+    if (group.w != frameCounter + 1 || any(notEqual(group.xyz, base))) return vec3(0.0);
+    uint links = rtProbeLinks[rtProbeLinkIndex(cell)];
     ivec3 nativeCell = cell - lpvOrigin(cameraPosition);
     bool traceFromSurface = false;
     if (lpvVoxel(nativeCell) != 0u && !lpvFullCubeGeometry(nativeCell)) {
@@ -31,8 +40,7 @@ vec3 giSurfaceIrradiance(vec3 viewPosition, vec3 normalView) {
         traceFromSurface = d > 0.002
             && rtFirstHit(relative, toCentre / max(d, 0.002), d - 0.001, hit) != RT_CLEAR;
     }
-    if (record.z == 0u && !traceFromSurface) return vec3(0.0);
-    ivec3 base = rtProbeBase(cell);
+    if (links == 0u && !traceFromSurface) return vec3(0.0);
     vec3 f = (vec3(cameraCell - (base * 4 + 2)) + relative) * 0.25;
     vec3 energy = vec3(0.0);
     float weightSum = 0.0;
@@ -40,7 +48,7 @@ vec3 giSurfaceIrradiance(vec3 viewPosition, vec3 normalView) {
         ivec3 corner = rtProbeCorner(i);
         ivec3 key = base + corner;
         int slot = rtProbeIndex(key);
-        float visible = float((record.z >> uint(4 * i)) & 15u) / 15.0;
+        float visible = float((links >> uint(4 * i)) & 15u) / 15.0;
         vec3 transfer = vec3(visible);
         if (traceFromSurface) {
             if (!rtProbeValid(key, slot)) continue;

@@ -28,7 +28,14 @@ vec2 pbrParallaxUv(vec2 uv, vec3 position, vec3 geometric, vec4 tile) {
     vec3 view = safeNormalize(-position, geometric);
     vec3 viewTangent = vec3(dot(view, tangent), dot(view, bitangent), dot(view, geometric));
     if (viewTangent.z <= 0.08) return uv;
-    float initialDepth = 1.0 - texture(normals, uv).a;
+    // 高度查询的足迹始终来自原始 UV。斜视或距离截止时平滑减弱位移。
+    float strength = smoothstep(0.08, 0.16, viewTangent.z)
+        * (1.0 - smoothstep(POM_DISTANCE * 0.85, float(POM_DISTANCE), length(position)));
+    vec2 halfTexel = 0.5 / vec2(textureSize(normals, 0));
+    vec2 inset = min(max(halfTexel, 0.5 * max(abs(du), abs(dv))), tile.zw * 0.5);
+    vec2 minimum = tile.xy - tile.zw + inset;
+    vec2 maximum = tile.xy + tile.zw - inset;
+    float initialDepth = 1.0 - textureGrad(normals, clamp(uv, minimum, maximum), du, dv).a;
     if (initialDepth < 0.5 / 255.0) return uv;
 #if POM_QUALITY == 1
     const int steps = 8;
@@ -37,35 +44,38 @@ vec2 pbrParallaxUv(vec2 uv, vec3 position, vec3 geometric, vec4 tile) {
 #else
     const int steps = 24;
 #endif
-    vec2 pixel = 0.5 / vec2(textureSize(normals, 0));
-    vec2 minimum = tile.xy - tile.zw + pixel;
-    vec2 maximum = tile.xy + tile.zw - pixel;
-    vec2 direction = viewTangent.xy / viewTangent.z * tile.zw * 0.5;
-    vec2 current = uv;
-    vec2 previous = uv;
+    vec2 direction = viewTangent.xy / viewTangent.z * tile.zw * (0.5 * strength);
+    float layer = 0.0;
+    float previousLayer = 0.0;
     float previousDifference = -initialDepth;
     float difference = previousDifference;
     for (int index = 1; index <= steps; index++) {
-        float depth = float(index) / float(steps);
-        vec2 candidate = uv - direction * depth;
-        if (any(lessThan(candidate, minimum)) || any(greaterThan(candidate, maximum))) return current;
-        previous = current;
+        previousLayer = layer;
         previousDifference = difference;
-        current = candidate;
-        difference = depth - (1.0 - texture(normals, current).a);
+        layer = float(index) / float(steps);
+        vec2 candidate = clamp(uv - direction * layer, minimum, maximum);
+        difference = layer - (1.0 - textureGrad(normals, candidate, du, dv).a);
         if (difference >= 0.0) break;
     }
     float weight = clamp(difference / max(difference - previousDifference, 0.00001), 0.0, 1.0);
-    return mix(current, previous, weight);
+    vec2 shift = direction * mix(layer, previousLayer, weight);
+    // 相邻面可能使用不同图块。边界两侧都回到各自的原生 UV；衰减宽度仅取
+    // 本像素实际位移的两倍，避免在贴图边缘形成整条挤在最后一个纹素上的条带。
+    vec2 margin = max(min(uv - minimum, maximum - uv), vec2(0.0));
+    vec2 clearance = mix(vec2(2.0), margin / max(abs(shift), vec2(1e-12)),
+                         greaterThan(abs(shift), vec2(1e-12)));
+    float fade = smoothstep(0.0, 2.0, min(clearance.x, clearance.y));
+    return uv - shift * fade;
 #endif
 }
 
-LabPbrMaterial readPbrSurface(vec3 albedo, vec2 uv) {
-    vec4 normalMap = texture(normals, uv);
+// 各 LabPBR 通道与颜色贴图共享原生几何的导数，POM 的分段位移不改变 mip 层。
+LabPbrMaterial readPbrSurface(vec3 albedo, vec2 uv, vec2 atlasDx, vec2 atlasDy) {
+    vec4 normalMap = textureGrad(normals, uv, atlasDx, atlasDy);
     if (dot(abs(normalMap), vec4(1.0)) < 0.00001) {
         normalMap = vec4(0.5, 0.5, 1.0, 1.0);
     }
-    return decodeLabPbr(albedo, texture(specular, uv), normalMap);
+    return decodeLabPbr(albedo, textureGrad(specular, uv, atlasDx, atlasDy), normalMap);
 }
 
 // Bitangent指向纹理V增大方向，与LabPBR DirectX绿色通道约定一致。
@@ -126,6 +136,12 @@ vec3 pbrDirectGloss(SurfaceMaterial m, vec3 normal, vec3 position, vec2 uv,
     float sky = smoothstep(0.60, 0.96, lightmapLevel(lightmap.y));
     solar *= shadow * sky * cloudProjectedShadow(viewToAbsoluteWorld(position),
         normalize(mat3(gbufferModelViewInverse) * getLightDirView()));
+#ifdef WL_RECORD_TERRAIN_LIGHT
+    if (wlDeferTerrain) {
+        wlDeferredTangent = normalize(mat3(gbufferModelViewInverse) * tangent);
+        return solar;
+    }
+#endif
     return solar + pbrLocalGloss(m, normal, tangent, position, anisotropy);
 }
 
@@ -141,7 +157,11 @@ vec3 computePbrLighting(LabPbrMaterial pbr, vec3 normal, vec2 lightmap, vec3 sha
         fraction = mix(vec3(1.0), (1.0 - 0.85 * m.metallic)
             * (1.0 - materialFresnel(m.f0, dot(normal, view))), strength);
     }
-    vec3 diffuse = computeSurfaceLighting(pbr.albedo * fraction, normal, lightmap, shadow,
+    vec3 effectiveDiffuse = pbr.albedo * fraction;
+#ifdef WL_RECORD_TERRAIN_LIGHT
+    wlDeferredDiffuse = effectiveDiffuse;
+#endif
+    vec3 diffuse = computeSurfaceLighting(effectiveDiffuse, normal, lightmap, shadow,
         occlusion * pbr.ao, position);
     vec3 environment = vec3(0.0);
     vec3 direct = vec3(0.0);

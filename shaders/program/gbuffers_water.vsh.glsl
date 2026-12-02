@@ -1,3 +1,4 @@
+#define WL_RAW_RASTER_READ
 #define SIMPLE_VARYING out
 
 in vec3 vaPosition;

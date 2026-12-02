@@ -2,10 +2,10 @@
 #include "/lib/lighting/local_volume.glsl"
 #include "/lib/rt/world_geometry.glsl"
 #include "/lib/rt/world_cache.glsl"
-#include "/lib/rt/world_faces.glsl"
 uniform sampler2D rtBlockAtlas;
-layout(local_size_x = 128) in;
-const ivec3 workGroups = ivec3(4096, 1, 1);
+#include "/lib/rt/receiver_queue.glsl"
+layout(local_size_x = 64) in;
+const ivec3 workGroups = ivec3(8192, 1, 1);
 
 #if ENABLE_COLOURED_LIGHTING == 1 || GI_QUALITY > 0
 // Return the first native interface on this section of the local-light ray.
@@ -29,6 +29,11 @@ bool wlHit(RtTriangle tri, uint emitter, vec3 start, vec3 ray, float low, inout 
     float d = dot(tri.ac, q) / det;
     if (d < low || d >= high)
         return false;
+    if ((tri.flags & 8u) != 0u) {
+        high = d;
+        attenuation = vec3(0.0);
+        return true;
+    }
     vec4 colour = unpackUnorm4x8(tri.tint);
     if ((tri.flags & 1u) != 0u) {
         ivec2 bit = clamp(ivec2(vec2(u, v) * 4.0), ivec2(0), ivec2(3));
@@ -48,9 +53,39 @@ bool wlHit(RtTriangle tri, uint emitter, vec3 start, vec3 ray, float low, inout 
     return true;
 }
 
-// Visit compact faces at each block crossing and exact triangles in their
-// two-block bins. Adjacent steps reuse the tile lookup and bin head.
-vec3 wlTransmission(ivec3 cell, vec3 ray, float distance, uint emitter) {
+// Intersect exact triangles once per two-block interval. A glass crossing at
+// a shared bin edge advances the lower bound for the next interval as well.
+bool wlTraceBin(uint head, uint emitter, vec3 start, vec3 ray, float end,
+                inout float low, inout vec3 transfer, out uint blocker) {
+    blocker = 0u;
+    while (head != 0u && low < end) {
+        float nearest = end;
+        vec3 colour = vec3(1.0);
+        bool found = false;
+        for (uint node = head; node != 0u;) {
+            uvec2 item = wlBinLinks[node - 1u];
+            vec3 tr;
+            if (wlHit(wlTriangles[item.y], emitter, start, ray, low, nearest, tr)) {
+                if (all(equal(tr, vec3(0.0)))) {
+                    blocker = item.y + 1u;
+                    return false;
+                }
+                colour = tr;
+                found = true;
+            }
+            node = item.x;
+        }
+        if (!found) break;
+        transfer *= colour;
+        low = nearest + 0.001;
+    }
+    return true;
+}
+
+// Visit compact faces at each block crossing; omit block steps only after
+// verifying that no compact boundary can occur inside the remaining bin.
+vec3 wlTransmission(ivec3 cell, vec3 ray, float distance, uint emitter, out uvec2 blocker) {
+    blocker = uvec2(0u);
     if (distance < 0.002)
         return vec3(1.0);
     vec3 start = vec3(cell - ivec3(floor(cameraPosition))) + 0.5;
@@ -63,49 +98,55 @@ vec3 wlTransmission(ivec3 cell, vec3 ray, float distance, uint emitter) {
     ivec3 lastBin = (cell >> 1) + 1;
     ivec3 lastTile = (cell >> 3) + 1;
     uint tile = wlTileCount;
-    uint head = 0u;
+    uint binData = 0u;
     float low = 0.001;
+    float afterGlass = low;
+    float binExit = 0.0;
     while (low < distance) {
         ivec3 bin = walk >> 1;
         if (any(notEqual(bin, lastBin))) {
             ivec3 tileCell = bin >> 2;
             if (any(notEqual(tileCell, lastTile))) {
                 tile = wlFindLit(tileCell, bank);
-                if (tile >= wlTileCount || wlMissingGeometry[tile] != 0u)
+                if (tile >= wlTileCount)
                     return vec3(0.0);
                 lastTile = tileCell;
             }
-            head = wlBinHeads[wlBinAddress(tile, bin)];
+            // A new emitter can reach a previously uncaptured part of a tile.
+            // Such a bin has unknown visibility until the next shadow draw.
+            if (!wlSupportsBin(tile, bank, bin)) return vec3(0.0);
+            binData = wlBinHeads[wlBinAddress(tile, bin)];
+            ivec3 parity = walk & 1;
+            ivec3 remaining = mix(parity, 1 - parity, greaterThan(direction, ivec3(0)));
+            vec3 exitT = next + stride * vec3(remaining);
+            binExit = min(exitT.x, min(exitT.y, exitT.z));
+            afterGlass = max(afterGlass, low);
+            uint triangle = 0u;
+            if (!wlTraceBin(binData & wlBinNodeMask, emitter, start, ray,
+                            min(binExit + 0.0001, distance), afterGlass, transfer, triangle)) {
+                blocker.x = triangle;
+                return vec3(0.0);
+            }
             lastBin = bin;
         }
-        float crossT = min(next.x, min(next.y, next.z));
-        float limit = min(crossT + 0.0001, distance);
-        while (head != 0u && low < limit) {
-            float nearest = limit;
-            vec3 colour = vec3(1.0);
-            bool found = false;
-            for (uint node = head; node != 0u;) {
-                uvec2 item = wlBinLinks[node - 1u];
-                vec3 tr;
-                if (wlHit(wlTriangles[item.y], emitter, start, ray, low, nearest, tr)) {
-                    if (all(equal(tr, vec3(0.0))))
-                        return vec3(0.0);
-                    colour = tr;
-                    found = true;
-                }
-                node = item.x;
-            }
-            if (!found)
-                break;
-            transfer *= colour;
-            low = nearest + 0.001;
+        if ((binData & ~wlBinNodeMask) == 0u) {
+            if (binExit >= distance) return transfer;
+            vec3 steps = floor(max(vec3(0.0), (vec3(binExit + 0.000001) - next) / stride + 1.0));
+            walk += direction * ivec3(steps);
+            next += stride * steps;
+            low = max(low, binExit - 0.0001);
+            continue;
         }
+        float crossT = min(next.x, min(next.y, next.z));
         if (crossT >= distance)
             return transfer;
         bvec3 advance = lessThanEqual(next, vec3(crossT + 0.000001));
         vec3 crossing = start + ray * crossT;
         for (int axis = 0; axis < 3; ++axis) {
             if (!advance[axis])
+                continue;
+            int offset = (walk[axis] & 1) + int(direction[axis] > 0);
+            if ((binData & wlBinPlane(axis, offset)) == 0u)
                 continue;
             ivec3 faceCell = walk;
             if (direction[axis] > 0)
@@ -117,14 +158,125 @@ vec3 wlTransmission(ivec3 cell, vec3 ray, float distance, uint emitter) {
             if (mask == 0u)
                 continue;
             vec3 local = crossing - vec3(faceCell - ivec3(floor(cameraPosition)));
-            if (wlFaceContains(mask, clamp(vec2(local[(axis + 1) % 3], local[(axis + 2) % 3]), 0.0, 1.0)))
+            if (wlFaceContains(mask, clamp(vec2(local[(axis + 1) % 3], local[(axis + 2) % 3]), 0.0, 1.0))) {
+                blocker = uvec2(wlKey(faceCell), (uint(axis) << 4u) | mask);
                 return vec3(0.0);
+            }
         }
         walk += direction * ivec3(advance);
         next += stride * vec3(advance);
         low = max(low, crossT - 0.0001);
     }
     return transfer;
+}
+
+// Neighbouring points on one emitter often see the same blocker. Test the
+// new ray against that exact face or alpha-tested triangle before traversing
+// the scene again. A miss always runs the complete visibility query.
+bool wlSameBlocker(uvec2 blocker, ivec3 receiver, vec3 ray, float distance, uint emitter) {
+    if (blocker.x == 0u || distance < 0.002) return false;
+    if (blocker.y == 0u) {
+        vec3 start = vec3(receiver - ivec3(floor(cameraPosition))) + 0.5;
+        vec3 tr;
+        float high = distance;
+        return wlHit(wlTriangles[blocker.x - 1u], emitter, start, ray, 0.001, high, tr)
+            && all(equal(tr, vec3(0.0)));
+    }
+    int axis = int(blocker.y >> 4u);
+    if (abs(ray[axis]) < 1e-8) return false;
+    ivec3 face = wlPosition(blocker.x, receiver);
+    vec3 local = vec3(receiver - face) + 0.5;
+    float t = -local[axis] / ray[axis];
+    if (t < 0.001 || t >= distance) return false;
+    local += ray * t;
+    vec2 uv = vec2(local[(axis + 1) % 3], local[(axis + 2) % 3]);
+    if (any(lessThan(uv, vec2(0.0))) || any(greaterThan(uv, vec2(1.0)))) return false;
+    return wlFaceContains(blocker.y & 15u, uv);
+}
+
+// Recolour an unchanged light path without tracing its visibility again.
+vec3 wlToEmitter(uint index, ivec3 receiver, out vec3 extent) {
+    ivec3 cell = wlPosition(wlSources[index].x, receiver);
+    cell.y = wlSourceHeight[index];
+    uvec3 bounds = uvec3(wlSourceBounds[index], wlSourceBoundsZ[index]);
+    vec3 lo = vec3(findLSB(bounds)) / 16.0;
+    vec3 hi = vec3(findMSB(bounds)) / 16.0;
+    extent = hi - lo;
+    return vec3(cell - receiver) + (lo + hi) * 0.5 - 0.5;
+}
+
+void wlAccumulateLobes(inout vec3 lobes[6], uvec4 source, vec3 ray, float distance, vec3 transfer) {
+    vec3 rgb = unpackUnorm4x8(source.z).rgb;
+    vec3 flux = rgb * rgb * lpvSourceEnergy(distance, float(source.y)) * transfer;
+    for (int face = 0; face < 6; ++face) {
+        float cosine = ray[face / 2] * ((face & 1) == 0 ? 1.0 : -1.0);
+        lobes[face] += flux * (0.35 + 0.65 * max(cosine, 0.0));
+    }
+}
+
+// All area-light samples lie within this box. Use the native bin certificate
+// to answer the entire bundle at once when no opaque or transparent surface
+// can meet it. A bin that has not been captured forces the ordinary ray path.
+bool wlEmptyBeam(ivec3 cell, vec3 firstPoint, vec3 lastPoint) {
+    const float guard = 0.00012;
+    vec3 low = min(vec3(0.5), firstPoint) - guard;
+    vec3 high = max(vec3(0.5), lastPoint) + guard;
+    ivec3 first = (cell + ivec3(floor(low))) >> 1;
+    ivec3 last = (cell + ivec3(floor(high))) >> 1;
+    ivec3 span = last - first + 1;
+    if (span.x * span.y * span.z > 8) return false;
+    uint bank = 1u - (uint(frameCounter) & 1u);
+    ivec3 previousTile = (first >> 2) - 1;
+    uint slot = wlTileCount;
+    for (int z = first.z; z <= last.z; ++z) {
+        for (int y = first.y; y <= last.y; ++y) {
+            for (int x = first.x; x <= last.x; ++x) {
+                ivec3 bin = ivec3(x, y, z);
+                ivec3 tile = bin >> 2;
+                if (any(notEqual(tile, previousTile))) {
+                    slot = wlFindLit(tile, bank);
+                    if (slot >= wlTileCount) return false;
+                    previousTile = tile;
+                }
+                if (!wlSupportsBin(slot, bank, bin)) return false;
+                uint data = wlBinHeads[wlBinAddress(slot, bin)];
+                if ((data & wlBinNodeMask) != 0u) return false;
+                if (data == 0u) continue;
+                ivec3 origin = bin * 2 - cell;
+                for (int axis = 0; axis < 3; ++axis) {
+                    int minimum = max(int(ceil(low[axis])) - origin[axis], 0);
+                    int maximum = min(int(floor(high[axis])) - origin[axis], 2);
+                    for (int plane = minimum; plane <= maximum; ++plane) {
+                        if ((data & wlBinPlane(axis, plane)) != 0u) return false;
+                    }
+                }
+            }
+        }
+    }
+    return true;
+}
+
+// Compact storage changes neither diffuse irradiance nor RGB shadow transfer.
+void wlAppendVisibility(uint rid, ivec3 receiver, uint emitter, uvec2 transfer) {
+    ivec3 delta = wlPosition(emitter, receiver) - receiver;
+    uvec3 encoded = uvec3(delta + 16);
+    uint steps = uint(clamp(round(wlUnpack(transfer).r * 4.0), 1.0, 4.0));
+    bool scalar = all(equal(transfer, wlPack(vec3(float(steps) * 0.25))));
+    uint size = scalar ? 1u : 2u;
+    uint n = atomicAdd(wlCounts[9], size);
+    if (n > wlContributionLimit - size) {
+        wlHistory[rid % wlReceiverCount].w |= 0x80000000u;
+        atomicOr(wlCounts[7], 64u);
+        return;
+    }
+    uint writeIndex = (uint(frameCounter) & 1u) * wlContributionLimit + n;
+    uint bits = encoded.x | (encoded.y << 5u) | (encoded.z << 10u) | ((steps - 1u) << 15u);
+    if (!scalar) {
+        bits |= 1u << 17u;
+        wlVisibilityNodes[writeIndex + 1u] = transfer;
+    }
+    wlVisibilityNodes[writeIndex] = uvec2(wlFirstContribution[rid], bits);
+    wlFirstContribution[rid] = writeIndex + 1u;
 }
 
 // Integrate the visible projected extent of each native emitter. Degenerate
@@ -134,20 +286,14 @@ void wlEvaluateTile(uint tile, ivec3 receiver, uint rid, inout vec3 lobes[6]) {
         uint index = member - 1u;
         uvec4 source = wlSources[index];
         member = source.w;
-        ivec3 light = wlPosition(source.x, receiver);
-        light.y = wlSourceHeight[index];
-        uvec3 bounds = uvec3(wlSourceBounds[index], wlSourceBoundsZ[index]);
-        vec3 lo = vec3(findLSB(bounds)) / 16.0;
-        vec3 hi = vec3(findMSB(bounds)) / 16.0;
-        vec3 centre = (lo + hi) * 0.5;
-        vec3 delta = vec3(light - receiver) + centre - 0.5;
+        vec3 range;
+        vec3 delta = wlToEmitter(index, receiver, range);
         float distance = length(delta);
         if (distance >= float(source.y))
             continue;
         vec3 ray = distance > 0.0 ? delta / distance : vec3(0.0, 1.0, 0.0);
         // Fixed samples on the emitting patch produce a widening penumbra.
         // Each sample follows its own visibility ray, including through glass.
-        vec3 range = hi - lo;
         vec3 absRay = abs(ray);
         int axis = absRay.x > max(absRay.y, absRay.z) ? 0 : (absRay.y > absRay.z ? 1 : 2);
         int a = (axis + 1) % 3, b = (axis + 2) % 3;
@@ -155,92 +301,116 @@ void wlEvaluateTile(uint tile, ivec3 receiver, uint rid, inout vec3 lobes[6]) {
         int width = range[a] > 0.0 ? 2 : 1;
         int height = range[b] > 0.0 ? 2 : 1;
         int taps = width * height;
-        for (int k = 0; k < taps; ++k) {
-            vec3 aim = delta;
-            aim[a] += range[a] * ((k % width) == 0 ? -0.27 : 0.27);
-            aim[b] += range[b] * ((k / width) == 0 ? -0.27 : 0.27);
-            float d = length(aim);
-            tr += wlTransmission(receiver, aim / max(d, 0.0001), d, source.x);
+        vec3 radius = vec3(0.0);
+        radius[a] = 0.27 * range[a];
+        radius[b] = 0.27 * range[b];
+        if (taps > 1 && wlEmptyBeam(receiver, 0.5 + delta - radius, 0.5 + delta + radius)) {
+            tr = vec3(1.0);
+        } else {
+            uvec2 blocker = uvec2(0u);
+            for (int k = 0; k < taps; ++k) {
+                vec3 aim = delta;
+                aim[a] += range[a] * ((k % width) == 0 ? -0.27 : 0.27);
+                aim[b] += range[b] * ((k / width) == 0 ? -0.27 : 0.27);
+                float d = length(aim);
+                vec3 direction = aim / max(d, 0.0001);
+                if (!wlSameBlocker(blocker, receiver, direction, d, source.x))
+                    tr += wlTransmission(receiver, direction, d, source.x, blocker);
+            }
+            tr /= float(taps);
         }
-        tr /= float(taps);
         if (max(tr.x, max(tr.y, tr.z)) <= 0.0)
             continue;
-        vec3 rgb = unpackUnorm4x8(source.z).rgb;
-        vec3 flux = rgb * rgb * lpvSourceEnergy(distance, float(source.y)) * tr;
-        for (int k = 0; k < 6; ++k) {
-            float cosine = ray[k / 2] * ((k & 1) == 0 ? 1.0 : -1.0);
-            lobes[k] += flux * (0.35 + 0.65 * max(cosine, 0.0));
-        }
-        uint n = atomicAdd(wlCounts[9], 1u);
-        if (n < wlContributionLimit) {
-            uint prev = wlFirstContribution[rid];
-            uint dest = (uint(frameCounter) & 1u) * wlContributionLimit + n;
-            wlContributions[dest] = uvec4(prev, source.x, wlPack(tr));
-            wlFirstContribution[rid] = dest + 1u;
-        } else {
-            // Diffuse lobes are complete. Retry the missing glossy entries on
-            // the next frame rather than copying an incomplete list indefinitely.
-            wlHistory[rid % wlReceiverCount].w = 0u;
-            atomicOr(wlCounts[7], 64u);
-        }
+        uvec2 packedTransfer = wlPack(tr);
+        wlAccumulateLobes(lobes, source, ray, distance, wlUnpack(packedTransfer));
+        wlAppendVisibility(rid, receiver, source.x, packedTransfer);
     }
 }
 
-void main() {
-    uint i = gl_GlobalInvocationID.x;
-    if (i >= min(wlCounts[6], wlReceiverCount))
-        return;
-    uint slot = wlReceiverList[i];
-    ivec3 cell = wlPosition(wlReceiverKeys[slot], ivec3(floor(cameraPosition)));
-    cell.y = wlReceiverHeight[slot];
+void wlShadeReceiver(uint slot, ivec3 cell, uint group, uint bank) {
+#ifdef WL_LATE_RECEIVER_DISPATCH
+    if ((wlHistory[slot].w & 0x7fffffffu) == uint(frameCounter)
+        && wlHistory[slot].x == wlKey(cell)) return;
+#endif
     ivec3 tile = cell >> 3;
-    uint group = wlFindLit(tile, uint(frameCounter) & 1u);
-    uint bank = uint(frameCounter) & 1u;
     uint rid = bank * wlReceiverCount + slot;
     uint oldRid = (1u - bank) * wlReceiverCount + slot;
     wlFirstContribution[rid] = 0u;
-    uvec2 signature = group < wlTileCount ? wlTileSignature[group] : uvec2(0u);
+    uvec3 signature = wlTileSignature[group].xyz;
     uvec4 old = wlHistory[slot];
-    wlHistory[slot] = uvec4(wlReceiverKeys[slot], signature, uint(frameCounter));
-    if (frameCounter > 1 && old.x == wlReceiverKeys[slot] && all(equal(old.yz, signature)) &&
+    bool recolour = wlPreviousColour[slot] != signature.z;
+    wlPreviousColour[slot] = signature.z;
+    wlHistory[slot] = uvec4(wlReceiverKeys[slot], signature.xy, uint(frameCounter));
+    vec3 lobes[6];
+    for (int face = 0; face < 6; ++face) lobes[face] = vec3(0.0);
+    if (frameCounter > 1 && old.x == wlReceiverKeys[slot] && all(equal(old.yz, signature.xy)) &&
         old.w + 1u == uint(frameCounter)) {
         for (uint head = wlFirstContribution[oldRid]; head != 0u;) {
-            uvec4 item = wlContributions[head - 1u];
+            uint index = head - 1u;
+            uvec2 item = wlVisibilityNodes[index];
             head = item.x;
-            uint next = atomicAdd(wlCounts[9], 1u);
-            if (next >= wlContributionLimit) {
-                wlHistory[slot].w = 0u;
-                atomicOr(wlCounts[7], 64u);
-                break;
+            uint emitterKey = wlVisibilityKey(item, cell);
+            uvec2 transfer = wlVisibilityValue(index, item.y);
+            if (recolour) {
+                uint emitter = wlFindSource(emitterKey);
+                if (emitter < wlSourceCount) {
+                    vec3 extent;
+                    vec3 delta = wlToEmitter(emitter, cell, extent);
+                    float d = length(delta);
+                    vec3 ray = d > 0.0 ? delta / d : vec3(0.0, 1.0, 0.0);
+                    wlAccumulateLobes(lobes, wlSources[emitter], ray, d, wlUnpack(transfer));
+                }
             }
-            uint dest = bank * wlContributionLimit + next;
-            wlContributions[dest] = uvec4(wlFirstContribution[rid], item.yzw);
-            wlFirstContribution[rid] = dest + 1u;
+            wlAppendVisibility(rid, cell, emitterKey, transfer);
+        }
+        if (recolour) {
+            for (int face = 0; face < 6; ++face)
+                wlLobes[slot * 6u + uint(face)] = wlPack(lobes[face]);
+            atomicAdd(wlCounts[13], 1u);
         }
         atomicAdd(wlCounts[11], 1u);
         return;
     }
-    vec3 lobes[6];
-    for (int k = 0; k < 6; ++k)
-        lobes[k] = vec3(0.0);
-    if (group < wlTileCount) {
-        if (wlGroupOverflow[group] == 0u) {
-            for (uint n = wlGroupHeads[group]; n != 0u;) {
-                uvec2 item = wlGroupLinks[n - 1u];
-                wlEvaluateTile(item.y, cell, rid, lobes);
-                n = item.x;
-            }
-        } else {
-            // A crowded adjacency list still visits all physical source tiles.
-            for (int j = 0; j < 125; ++j) {
-                uint other = wlFindSourceTile(tile + ivec3(j % 5, (j / 5) % 5, j / 25) - 2);
-                if (other < wlTileCount)
-                    wlEvaluateTile(other, cell, rid, lobes);
-            }
+    if ((wlGroupFlags[group] & wlGroupCrowded) == 0u) {
+        ivec3 octant = (cell >> 2) & 1;
+        uint bit = 1u << uint(16 + octant.x + 2 * octant.y + 4 * octant.z);
+        for (uint n = wlGroupHeads[group]; n != 0u;) {
+            uvec2 item = wlGroupLinks[n - 1u];
+            if ((item.y & bit) != 0u)
+                wlEvaluateTile(item.y & (wlTileCount - 1u), cell, rid, lobes);
+            n = item.x;
+        }
+    } else {
+        // A crowded adjacency list still visits all physical source tiles.
+        for (int j = 0; j < 125; ++j) {
+            uint other = wlFindSourceTile(tile + ivec3(j % 5, (j / 5) % 5, j / 25) - 2);
+            if (other < wlTileCount)
+                wlEvaluateTile(other, cell, rid, lobes);
         }
     }
     for (int k = 0; k < 6; ++k)
         wlLobes[slot * 6u + uint(k)] = wlPack(lobes[k]);
+}
+// The mask lists only cells we would have shaded in the unsorted dispatch.
+void main() {
+    uint bank = uint(frameCounter) & 1u;
+    uint count = wlCounts[2u + bank];
+    ivec3 reference = ivec3(floor(cameraPosition)) >> 3;
+    int lane = int(gl_LocalInvocationID.x);
+    ivec3 inside = ivec3(lane & 3, (lane >> 2) & 3, lane >> 4);
+    for (uint i = gl_WorkGroupID.x; i < count; i += gl_NumWorkGroups.x) {
+        uint group = wlLitList[bank * wlTileCount + i];
+        ivec3 tile = wlPosition(wlLitKeys[bank * wlTileCount + group], reference);
+        for (int octant = 0; octant < 8; ++octant) {
+            uint mask = wlShadeMasks[8u * group + uint(octant)][lane >> 5];
+            if ((mask & (1u << uint(lane & 31))) == 0u) continue;
+            ivec3 corner = ivec3(octant & 1, (octant >> 1) & 1, octant >> 2) * 4;
+            ivec3 cell = tile * 8 + corner + inside;
+            uint slot = wlFindReceiver(cell);
+            if (slot < wlReceiverCount && wlReceiverHeight[slot] == cell.y)
+                wlShadeReceiver(slot, cell, group, bank);
+        }
+    }
 }
 #else
 void main() {}
