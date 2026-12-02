@@ -1,4 +1,5 @@
 #define WL_RAW_RASTER_READ
+#define RT_TRANS_GI_FRAGMENT
 #define SIMPLE_VARYING in
 layout(location=0) out vec4 fullOut0;
 layout(location=1) out vec4 fullOut1;
@@ -11,7 +12,6 @@ layout(location=4) out vec4 fullOut4;
  * colortex9 单独保存波浪法线、天光可见度和线性深度，供 composite 计算倒影。
  * 其它半透明方块沿用普通材质光照，不写入水面反射标记。
  */
-/* RENDERTARGETS: 0,1,2,9,7 */
 
 /*
 ================================================================================
@@ -47,6 +47,14 @@ layout(location=4) out vec4 fullOut4;
 ================================================================================
 */
 #include "/lib/surface/fragment_output_forward.glsl"
+
+#if DEBUG_VIEW == 0 && RT_OPTICS_STRIDE > 1
+#define RT_DEFER_WATER_SCATTER
+layout(location=5) out vec4 waterLightInputs;
+/* RENDERTARGETS: 0,1,2,9,7,10 */
+#else
+/* RENDERTARGETS: 0,1,2,9,7 */
+#endif
 
 /*
 ================================================================================
@@ -276,6 +284,9 @@ void main() {
     float directVisibility = shadow * directSky;
     vec3 color;
     vec3 scatteringRadiance = vec3(0.0);
+#ifdef RT_DEFER_WATER_SCATTER
+    waterLightInputs = vec4(0.0);
+#endif
     if (stream) {
         vec3 illumination = waterDiffuse(vec3(1.0), normalView, lmCoord, directVisibility, vViewPos);
         vec3 view = normalize(mat3(gbufferModelViewInverse) * -vViewPos);
@@ -285,6 +296,15 @@ void main() {
         // film's contrast with distance so it does not add a second fog colour.
         color = layer.rgb;
         albedo.a = layer.a;
+#ifdef RT_DEFER_WATER_SCATTER
+    } else if (water && isEyeInWater == 0) {
+        // Native blending selects the water interface. The colour is resolved
+        // with reflection and transmission in composite11.
+        scatteringRadiance = albedo.rgb;
+        waterLightInputs = vec4(lmCoord, directVisibility, 1.0);
+        color = vec3(0.0);
+        albedo.a *= WATER_SURFACE_OPACITY;
+#endif
     } else if (water) {
         color = waterDiffuse(albedo.rgb, normalView, lmCoord, directVisibility, vViewPos);
         scatteringRadiance = color;

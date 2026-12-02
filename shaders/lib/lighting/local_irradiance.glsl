@@ -1,6 +1,28 @@
 #ifndef SIMPLE_CONVENTIONAL_GI_GLSL
 #define SIMPLE_CONVENTIONAL_GI_GLSL
 #if GI_QUALITY > 0
+#if defined(RT_TRANS_GI_FRAGMENT) && GI_QUALITY == 1 && RT_OPTICS_STRIDE > 1 && DEBUG_VIEW == 0
+#define RT_TRANS_GI_VERTEX_INPUT
+#endif
+#if defined(RT_TRANS_GI_VERTEX_INPUT) || defined(RT_TRANS_GI_VERTEX_GATHER)
+// Reconstruct the material's diffuse response with its fragment normal.
+vec3 rtIrradianceDirection(vec3 lobes[6], vec3 normal) {
+    vec3 energy = vec3(0.0);
+    for (int axis = 0; axis < 3; ++axis) {
+        float cosine2 = normal[axis] * normal[axis];
+        if (cosine2 >= 0.0001) energy += cosine2 * lobes[axis * 2 + int(normal[axis] < 0.0)];
+    }
+    return energy;
+}
+#endif
+
+#ifdef RT_TRANS_GI_VERTEX_INPUT
+in vec3 vTranslucentIrradiance[6];
+vec3 giSurfaceIrradiance(vec3 viewPosition, vec3 normalView) {
+    vec3 normal = normalize(mat3(gbufferModelViewInverse) * normalView);
+    return rtIrradianceDirection(vTranslucentIrradiance, normal);
+}
+#else
 #include "/lib/rt/probes.glsl"
 #include "/lib/rt/trace.glsl"
 
@@ -112,16 +134,23 @@ float rtGiCoverage(vec3 relative, ivec3 cameraCell) {
 
 // The geometric normal chooses the start of the ray. The shaded normal only
 // steers the lobes, so a normal map cannot move a receiver through a wall.
+#ifdef RT_TRANS_GI_VERTEX_GATHER
+#define RT_GI_EMPTY return
+void rtGiAtVertex(vec3 viewPosition, vec3 receiverNormal, out vec3 lobes[6]) {
+    for (int i = 0; i < 6; ++i) lobes[i] = vec3(0.0);
+#else
+#define RT_GI_EMPTY return vec3(0.0)
 vec3 rtGiAtReceiver(vec3 viewPosition, vec3 normal, vec3 receiverNormal) {
+#endif
     vec3 position = (gbufferModelViewInverse * vec4(viewPosition, 1.0)).xyz + receiverNormal * 0.025;
     ivec3 cameraCell = ivec3(floor(cameraPosition));
     vec3 relative = position + fract(cameraPosition);
     ivec3 cell = cameraCell + ivec3(floor(relative));
     float coverage = rtGiCoverage(relative, cameraCell);
-    if (coverage <= 0.0) return vec3(0.0);
+    if (coverage <= 0.0) RT_GI_EMPTY;
 
     ivec3 base = rtProbeBase(cell);
-    if (!rtSameLinkGroup(base)) return vec3(0.0);
+    if (!rtSameLinkGroup(base)) RT_GI_EMPTY;
     uint links = rtProbeLinks[rtProbeLinkIndex(cell)];
     ivec3 nativeCell = cell - lpvOrigin(cameraPosition);
     bool traceFromSurface = false;
@@ -135,9 +164,11 @@ vec3 rtGiAtReceiver(vec3 viewPosition, vec3 normal, vec3 receiverNormal) {
     RtSurfaceTap taps[4];
     bool identical;
     rtGatherSurfaceTaps(relative, cameraCell, receiverNormal, base, links, traceFromSurface, taps, identical);
-    if (links == 0u && identical) return vec3(0.0);
+    if (links == 0u && identical) RT_GI_EMPTY;
     vec3 f = (vec3(cameraCell - (base * 4 + 2)) + relative) * 0.25;
+#ifndef RT_TRANS_GI_VERTEX_GATHER
     vec3 energy = vec3(0.0);
+#endif
     float weightSum = 0.0;
     for (int i = 0; i < rtInterpolationCorners; ++i) {
         ivec3 corner = rtProbeCorner(i);
@@ -162,25 +193,42 @@ vec3 rtGiAtReceiver(vec3 viewPosition, vec3 normal, vec3 receiverNormal) {
         if (max(transfer.r, max(transfer.g, transfer.b)) <= 0.0) continue;
         vec3 weights = mix(1.0 - f, f, vec3(corner));
         float weight = weights.x * weights.y * weights.z;
+#ifdef RT_TRANS_GI_VERTEX_GATHER
+        for (int face = 0; face < 6; ++face) {
+            lobes[face] += weight * transfer * rtProbes[slot].energy[face].rgb;
+        }
+#else
         for (int axis = 0; axis < 3; ++axis) {
             float cosine2 = normal[axis] * normal[axis];
             if (cosine2 < 0.0001) continue;
             int face = axis * 2 + int(normal[axis] < 0.0);
             energy += weight * cosine2 * transfer * rtProbes[slot].energy[face].rgb;
         }
+#endif
         // Retiring a probe gradually also retires its normalization weight.
         weightSum += weight * smoothstep(0.0, 0.25, max(transfer.r, max(transfer.g, transfer.b)));
     }
+#ifdef RT_TRANS_GI_VERTEX_GATHER
+    float intensity = GI_STRENGTH * coverage / max(weightSum, 0.05);
+    for (int face = 0; face < 6; ++face) lobes[face] *= intensity;
+#else
     return energy * (GI_STRENGTH * coverage / max(weightSum, 0.05));
+#endif
 }
+#undef RT_GI_EMPTY
 
 vec3 giSurfaceIrradiance(vec3 viewPosition, vec3 normalView) {
     vec3 normal = normalize(mat3(gbufferModelViewInverse) * normalView);
-#ifdef WL_TERRAIN_RECEIVER
+#ifdef RT_TRANS_GI_VERTEX_GATHER
+    vec3 lobes[6];
+    rtGiAtVertex(viewPosition, normal, lobes);
+    return rtIrradianceDirection(lobes, normal);
+#elif defined(WL_TERRAIN_RECEIVER)
     return rtGiAtReceiver(viewPosition, normal, wlTerrainGeometricNormal);
 #else
     return rtGiAtReceiver(viewPosition, normal, normal);
 #endif
 }
+#endif
 #endif
 #endif

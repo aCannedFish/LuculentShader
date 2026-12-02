@@ -8,6 +8,9 @@
 #include "/lib/water_glass.glsl"
 
 #include "/lib/rt/transmission.glsl"
+#if DEBUG_VIEW == 0 && RT_OPTICS_STRIDE > 1
+uniform sampler2D colortex10;
+#endif
 
 // Save one shaded receiver per water pixel. The composition pass integrates
 // their coverage before applying this pixel's Fresnel, fog and weather.
@@ -34,5 +37,16 @@ void main() {
 #endif
     vec3 position = waterSurfacePosition(uv, surface.a);
     vec3 normal = waterInterfaceNormal(position, viewToAbsoluteWorld(position), surface.b);
+#if DEBUG_VIEW == 0 && RT_OPTICS_STRIDE > 1
+    vec3 scatter = texelFetch(colortex7, pixel, 0).rgb;
+    // Match the forward lighting inputs at each native transmission sample.
+    // The sky-light column is captured before translucent drawing.
+    vec3 lighting = texelFetch(colortex10, pixel, 0).rgb;
+    samplingWaterCaster = true;
+    scatter = waterDiffuse(scatter, decodeWaterNormal(surface.xy), lighting.xy, lighting.z, position);
+    samplingWaterCaster = false;
+    fullOut0 = vec4(rtWaterBed(uv, position, normal, scatter), 0.0);
+#else
     fullOut0 = vec4(rtWaterBed(uv, position, normal, texelFetch(colortex7, pixel, 0).rgb), 0.0);
+#endif
 }

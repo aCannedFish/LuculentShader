@@ -35,10 +35,20 @@ in vec3 mc_Entity;
 */
 #include "/lib/surface/vertex_transform.glsl"
 
+#if GI_QUALITY == 1 && RT_OPTICS_STRIDE > 1 && DEBUG_VIEW == 0
+#define RT_TRANS_GI_VERTEX_GATHER
+#endif
+
 /* 水面光学与波浪工具。共享 Fresnel、八面体法线编码和连续波浪高度场。
  * 三组正弦分量使用绝对世界坐标保持区块接缝连续，正弦差公式直接求差分法线。
  */
 #include "/lib/water/surface_data_vertex.glsl"
+
+#ifdef RT_TRANS_GI_VERTEX_GATHER
+#include "/lib/lighting/local_volume.glsl"
+#include "/lib/lighting/local_irradiance.glsl"
+out vec3 vTranslucentIrradiance[6];
+#endif
 
 out float vWaterRestHeight;
 void main() {
@@ -75,5 +85,12 @@ void main() {
         ((vec2(vaUV2) + 8.0) / 256.0),
         vaColor, legacyEntity
     );
+#ifdef RT_TRANS_GI_VERTEX_GATHER
+    // Anchor the native visibility query on the surface's geometric side.
+    vec3 receiver = normalize(mat3(gbufferModelViewInverse) * vNormalView);
+    bool water = abs(alias - WATER_BLOCK_ID) < 0.5 || abs(alias - 106.0) < 0.5;
+    if (water && isEyeInWater == 1 && receiver.y > 0.9998) receiver = -receiver;
+    rtGiAtVertex(vViewPos, receiver, vTranslucentIrradiance);
+#endif
 }
 
