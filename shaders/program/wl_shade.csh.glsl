@@ -5,7 +5,8 @@
 uniform sampler2D rtBlockAtlas;
 #include "/lib/rt/receiver_queue.glsl"
 layout(local_size_x = 64) in;
-const ivec3 workGroups = ivec3(8192, 1, 1);
+// Keep the dispatch size. Independent octants of a lit tile run in parallel.
+const ivec3 workGroups = ivec3(1024, 8, 1);
 
 #if ENABLE_COLOURED_LIGHTING == 1 || GI_QUALITY > 0
 // Return the first native interface on this section of the local-light ray.
@@ -389,25 +390,27 @@ void wlShadeReceiver(uint slot, ivec3 cell, uint group, uint bank) {
     for (int k = 0; k < 6; ++k)
         wlLobes[slot * 6u + uint(k)] = wlPack(lobes[k]);
 }
-// The mask lists only cells we would have shaded in the unsorted dispatch.
+// Each workgroup shades a single 4x4x4 octant. The original cell mask
+// selects exactly the same receivers in both the early and the late pass.
 void main() {
     uint bank = uint(frameCounter) & 1u;
     uint count = wlCounts[2u + bank];
     ivec3 reference = ivec3(floor(cameraPosition)) >> 3;
     int lane = int(gl_LocalInvocationID.x);
+    int octant = int(gl_WorkGroupID.y);
     ivec3 inside = ivec3(lane & 3, (lane >> 2) & 3, lane >> 4);
+    ivec3 corner = ivec3(octant & 1, (octant >> 1) & 1, octant >> 2) * 4;
+
     for (uint i = gl_WorkGroupID.x; i < count; i += gl_NumWorkGroups.x) {
         uint group = wlLitList[bank * wlTileCount + i];
+        uint mask = wlShadeMasks[8u * group + uint(octant)][lane >> 5];
+        if ((mask & (1u << uint(lane & 31))) == 0u) continue;
+
         ivec3 tile = wlPosition(wlLitKeys[bank * wlTileCount + group], reference);
-        for (int octant = 0; octant < 8; ++octant) {
-            uint mask = wlShadeMasks[8u * group + uint(octant)][lane >> 5];
-            if ((mask & (1u << uint(lane & 31))) == 0u) continue;
-            ivec3 corner = ivec3(octant & 1, (octant >> 1) & 1, octant >> 2) * 4;
-            ivec3 cell = tile * 8 + corner + inside;
-            uint slot = wlFindReceiver(cell);
-            if (slot < wlReceiverCount && wlReceiverHeight[slot] == cell.y)
-                wlShadeReceiver(slot, cell, group, bank);
-        }
+        ivec3 cell = tile * 8 + corner + inside;
+        uint slot = wlFindReceiver(cell);
+        if (slot < wlReceiverCount && wlReceiverHeight[slot] == cell.y)
+            wlShadeReceiver(slot, cell, group, bank);
     }
 }
 #else
