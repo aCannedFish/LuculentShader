@@ -4,6 +4,77 @@
 #include "/lib/rt/probes.glsl"
 #include "/lib/rt/trace.glsl"
 
+// A tap describes the eight probe links from one actually captured air-cell
+// centre. Different groups can contain the same world probe at a different bit.
+struct RtSurfaceTap {
+    ivec3 base;
+    uint links;
+    float weight;
+};
+
+bool rtSameLinkGroup(ivec3 base) {
+    ivec4 group = rtLinkGroups[rtProbeIndex(base)];
+    return group.w == frameCounter + 1 && all(equal(group.xyz, base));
+}
+
+void rtGatherSurfaceTaps(vec3 point, ivec3 cameraCell, vec3 geometryNormal,
+                         ivec3 base, uint links, bool forceCheck,
+                         out RtSurfaceTap taps[4], out bool identical) {
+    vec3 magnitude = abs(geometryNormal);
+    int axis = magnitude.x >= max(magnitude.y, magnitude.z) ? 0 : (magnitude.y >= magnitude.z ? 1 : 2);
+    int a = (axis + 1) % 3;
+    int b = (axis + 2) % 3;
+    vec3 grid = point - 0.5;
+    grid[axis] = floor(point[axis]);
+    ivec3 first = cameraCell + ivec3(floor(grid));
+    vec2 f = fract(vec2(grid[a], grid[b]));
+    ivec3 cells[4];
+    identical = !forceCheck;
+    for (int i = 0; i < 4; ++i) {
+        ivec3 cell = first;
+        cell[a] += i & 1;
+        cell[b] += i >> 1;
+        vec2 selection = vec2(i & 1, i >> 1);
+        vec2 weight = mix(1.0 - f, f, selection);
+        ivec3 group = rtProbeBase(cell);
+        bool ready = rtSameLinkGroup(group);
+        uint measured = ready ? rtProbeLinks[rtProbeLinkIndex(cell)] : 0u;
+        taps[i] = RtSurfaceTap(group, measured, ready ? weight.x * weight.y : 0.0);
+        cells[i] = cell;
+        bool commonValue = measured == 0u || measured == 0xffffffffu;
+        if (taps[i].weight > 0.0 && (measured != links || (!commonValue && any(notEqual(group, base)))))
+            identical = false;
+    }
+    if (identical) return;
+
+    // A probe can contribute from a neighbouring tap only if the short native
+    // segment to this fragment is unoccluded. Two segments with a clear joint
+    // cannot carry light from inside a sealed box to its exterior.
+    for (int i = 0; i < 4; ++i) {
+        if (taps[i].weight <= 0.0) continue;
+        vec3 delta = vec3(cells[i] - cameraCell) + 0.5 - point;
+        float distance = length(delta);
+        if (distance <= 0.002) continue;
+        RtHit hit;
+        if (rtFirstHit(point, delta / distance, distance - 0.001, hit) != RT_CLEAR) taps[i].weight = 0.0;
+    }
+}
+
+vec2 rtInterpolatedLink(RtSurfaceTap taps[4], ivec3 key) {
+    float contribution = 0.0;
+    float total = 0.0;
+    for (int i = 0; i < 4; ++i) {
+        if (taps[i].weight <= 0.0) continue;
+        ivec3 entry = key - taps[i].base;
+        if (any(lessThan(entry, ivec3(0))) || any(greaterThan(entry, ivec3(1)))) continue;
+        uint bit = uint(entry.x + 2 * entry.y + 4 * entry.z);
+        float value = float((taps[i].links >> (4u * bit)) & 15u) / 15.0;
+        contribution += taps[i].weight * value;
+        total += taps[i].weight;
+    }
+    return vec2(contribution / max(total, 0.00001), total);
+}
+
 // Reconstruct in the air cell on the receiver side of the actual surface.
 // The cached native ray to each probe decides visibility before interpolation.
 // A partial model can split its own cell; such receivers trace from the actual
@@ -28,8 +99,7 @@ vec3 giSurfaceIrradiance(vec3 viewPosition, vec3 normalView) {
     if (coverage <= 0.0) return vec3(0.0);
 
     ivec3 base = rtProbeBase(cell);
-    ivec4 group = rtLinkGroups[rtProbeIndex(base)];
-    if (group.w != frameCounter + 1 || any(notEqual(group.xyz, base))) return vec3(0.0);
+    if (!rtSameLinkGroup(base)) return vec3(0.0);
     uint links = rtProbeLinks[rtProbeLinkIndex(cell)];
     ivec3 nativeCell = cell - lpvOrigin(cameraPosition);
     bool traceFromSurface = false;
@@ -40,7 +110,10 @@ vec3 giSurfaceIrradiance(vec3 viewPosition, vec3 normalView) {
         traceFromSurface = d > 0.002
             && rtFirstHit(relative, toCentre / max(d, 0.002), d - 0.001, hit) != RT_CLEAR;
     }
-    if (links == 0u && !traceFromSurface) return vec3(0.0);
+    RtSurfaceTap taps[4];
+    bool identical;
+    rtGatherSurfaceTaps(relative, cameraCell, receiverNormal, base, links, traceFromSurface, taps, identical);
+    if (links == 0u && identical) return vec3(0.0);
     vec3 f = (vec3(cameraCell - (base * 4 + 2)) + relative) * 0.25;
     vec3 energy = vec3(0.0);
     float weightSum = 0.0;
@@ -50,11 +123,19 @@ vec3 giSurfaceIrradiance(vec3 viewPosition, vec3 normalView) {
         int slot = rtProbeIndex(key);
         float visible = float((links >> uint(4 * i)) & 15u) / 15.0;
         vec3 transfer = vec3(visible);
-        if (traceFromSurface) {
-            if (!rtProbeValid(key, slot)) continue;
-            vec3 delta = rtProbeRelative(key, slot, cameraCell) - relative;
-            float d = length(delta);
-            transfer = d <= 0.002 ? vec3(1.0) : rtVisibility(relative, delta / d, d - 0.001);
+        if (!identical) {
+            vec2 filtered = rtInterpolatedLink(taps, key);
+            transfer = vec3(filtered.x);
+            float confidence = smoothstep(0.0, 0.25, filtered.y);
+            // A thin native model can isolate a fragment from every tap.
+            // Continue with its own native ray as the last taps disappear.
+            if (confidence < 1.0) {
+                if (!rtProbeValid(key, slot)) continue;
+                vec3 delta = rtProbeRelative(key, slot, cameraCell) - relative;
+                float d = length(delta);
+                vec3 direct = d <= 0.002 ? vec3(1.0) : rtVisibility(relative, delta / d, d - 0.001);
+                transfer = mix(direct, transfer, confidence);
+            }
         }
         if (max(transfer.r, max(transfer.g, transfer.b)) <= 0.0) continue;
         vec3 weights = mix(1.0 - f, f, vec3(corner));
@@ -65,7 +146,8 @@ vec3 giSurfaceIrradiance(vec3 viewPosition, vec3 normalView) {
             int face = axis * 2 + int(normal[axis] < 0.0);
             energy += weight * cosine2 * transfer * rtProbes[slot].energy[face].rgb;
         }
-        weightSum += weight;
+        // Retiring a probe gradually also retires its normalization weight.
+        weightSum += weight * smoothstep(0.0, 0.25, max(transfer.r, max(transfer.g, transfer.b)));
     }
     return energy * (GI_STRENGTH * coverage / max(weightSum, 0.05));
 }
