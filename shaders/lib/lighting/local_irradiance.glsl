@@ -208,11 +208,15 @@ vec3 rtGiAtReceiver(vec3 viewPosition, vec3 normal, vec3 receiverNormal) {
         // Retiring a probe gradually also retires its normalization weight.
         weightSum += weight * smoothstep(0.0, 0.25, max(transfer.r, max(transfer.g, transfer.b)));
     }
+    // Keep the supported probes normalized in open space. Fade the gain
+    // continuously as visibility vanishes so a lone path cannot form a ridge.
+    float missingWeight = 1.0 - clamp(weightSum, 0.0, 1.0);
+    float normalizer = weightSum + 0.15 * missingWeight * missingWeight;
+    float intensity = GI_STRENGTH * coverage / normalizer;
 #ifdef RT_TRANS_GI_VERTEX_GATHER
-    float intensity = GI_STRENGTH * coverage / max(weightSum, 0.05);
     for (int face = 0; face < 6; ++face) lobes[face] *= intensity;
 #else
-    return energy * (GI_STRENGTH * coverage / max(weightSum, 0.05));
+    return energy * intensity;
 #endif
 }
 #undef RT_GI_EMPTY
