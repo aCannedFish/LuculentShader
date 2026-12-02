@@ -103,27 +103,21 @@ vec2 rtInterpolatedLink(RtSurfaceTap taps[4], ivec3 key) {
     return vec2(contribution / max(total, 0.00001), total);
 }
 
-// Reconstruct in the air cell on the receiver side of the actual surface.
-// The cached native ray to each probe decides visibility before interpolation.
-// A partial model can split its own cell; such receivers trace from the actual
-// fragment so stair treads, cutouts and panes retain their geometry.
-vec3 giSurfaceIrradiance(vec3 viewPosition, vec3 normalView) {
-    vec3 normal = normalize(mat3(gbufferModelViewInverse) * normalView);
-    // Bump mapping changes the lobe weights below. Anchor the ray origin to
-    // the original terrain surface, even when a decoded normal points sideways.
-#ifdef WL_TERRAIN_RECEIVER
-    vec3 receiverNormal = wlTerrainGeometricNormal;
-#else
-    vec3 receiverNormal = normal;
-#endif
+float rtGiCoverage(vec3 relative, ivec3 cameraCell) {
+    ivec3 first = (rtProbeBase(cameraCell) - rtProbeCount / 2) * 4 + 2;
+    vec3 grid = vec3(cameraCell - first) + relative;
+    vec3 border = min(grid, vec3(rtExtent) - grid);
+    return smoothstep(0.0, 2.0, min(border.x, min(border.y, border.z)));
+}
+
+// The geometric normal chooses the start of the ray. The shaded normal only
+// steers the lobes, so a normal map cannot move a receiver through a wall.
+vec3 rtGiAtReceiver(vec3 viewPosition, vec3 normal, vec3 receiverNormal) {
     vec3 position = (gbufferModelViewInverse * vec4(viewPosition, 1.0)).xyz + receiverNormal * 0.025;
     ivec3 cameraCell = ivec3(floor(cameraPosition));
     vec3 relative = position + fract(cameraPosition);
     ivec3 cell = cameraCell + ivec3(floor(relative));
-    ivec3 first = (rtProbeBase(cameraCell) - rtProbeCount / 2) * 4 + 2;
-    vec3 grid = vec3(cameraCell - first) + relative;
-    vec3 border = min(grid, vec3(rtExtent) - grid);
-    float coverage = smoothstep(0.0, 2.0, min(border.x, min(border.y, border.z)));
+    float coverage = rtGiCoverage(relative, cameraCell);
     if (coverage <= 0.0) return vec3(0.0);
 
     ivec3 base = rtProbeBase(cell);
@@ -178,6 +172,15 @@ vec3 giSurfaceIrradiance(vec3 viewPosition, vec3 normalView) {
         weightSum += weight * smoothstep(0.0, 0.25, max(transfer.r, max(transfer.g, transfer.b)));
     }
     return energy * (GI_STRENGTH * coverage / max(weightSum, 0.05));
+}
+
+vec3 giSurfaceIrradiance(vec3 viewPosition, vec3 normalView) {
+    vec3 normal = normalize(mat3(gbufferModelViewInverse) * normalView);
+#ifdef WL_TERRAIN_RECEIVER
+    return rtGiAtReceiver(viewPosition, normal, wlTerrainGeometricNormal);
+#else
+    return rtGiAtReceiver(viewPosition, normal, normal);
+#endif
 }
 #endif
 #endif

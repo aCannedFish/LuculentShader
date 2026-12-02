@@ -62,7 +62,7 @@ def verify_shadow(source,geometry,fields,bins):
 
 
 def verify_programs(root):
-    """The compute passes keep typed writers and raw addressing stays stage-local."""
+    """World-light writers use typed storage and shading readers use raw views."""
     @lru_cache(maxsize=None)
     def read(path):
         return path.read_text(encoding="utf8")
@@ -83,7 +83,8 @@ def verify_programs(root):
                 for include in re.findall(r'^\s*#include\s+"([^"]+)"',text,re.M):
                     work.append(root/include[1:] if include.startswith("/") else name.parent/include)
             if entry.suffix==".csh":
-                assert not markers,entry
+                reads_visible_gi = entry.name == "deferred2.csh" and root/"program/rt_surface_gi.csh.glsl" in seen
+                assert markers == ({stages[0]} if reads_visible_gi else set()), entry
             elif entry.name in ("shadow.vsh","shadow.gsh"):
                 assert markers=={stages[1]},entry
             elif root/"lib/rt/world_lights.glsl" in seen and entry.stem!="shadow":

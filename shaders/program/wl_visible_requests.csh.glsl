@@ -90,7 +90,9 @@ void wlRequestFromPixel(ivec2 pixel, uint bank) {
     if (!wlHasTerrainLight(tag)) return;
     vec4 inputPosition = texelFetch(colortex8, pixel, 0);
     vec3 normal = wlUnpackTerrainNormal(uint(inputPosition.w) & 0xfffffu);
-    vec3 world = (gbufferModelViewInverse * vec4(inputPosition.xyz, 1.0)).xyz + cameraPosition;
+    vec3 position = (gbufferModelViewInverse * vec4(inputPosition.xyz, 1.0)).xyz;
+    if (!wlDeferTerrainLocal(position)) return;
+    vec3 world = position + cameraPosition;
     vec3 magnitude = abs(normal);
     int axis = magnitude.x >= max(magnitude.y, magnitude.z) ? 0 : (magnitude.y >= magnitude.z ? 1 : 2);
     int a = (axis + 1) % 3;

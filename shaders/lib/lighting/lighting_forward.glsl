@@ -175,7 +175,9 @@ vec3 surfaceAmbientAt(vec2 lmCoord, float occlusion, vec3 normalView, vec3 viewP
     vec3 localBlock = companionBlockLight(viewPosition, normalView, lmCoord, nativeBlock);
     ambient += (localBlock - nativeBlock)
              * localOcclusion;
+#ifndef RT_DEFER_TERRAIN_GI
     ambient += companionIndirect(viewPosition, normalView) * mix(occlusion, 1.0, 0.5);
+#endif
     // 为无天光的矿洞保留可导航亮度；已有照明达到目标时不继续增亮。
     vec3 normalWorld = normalize(mat3(gbufferModelViewInverse) * normalView);
     #if SIMPLE_DIMENSION != 0

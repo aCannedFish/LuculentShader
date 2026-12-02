@@ -10,6 +10,10 @@ bool wlDelayTerrainLight() {
     return ENABLE_COLOURED_LIGHTING == 1 && DEBUG_VIEW == 0;
 }
 
+bool wlDeferTerrainLocal(vec3 position) {
+    return wlDelayTerrainLight() && !wlKeepWorldLighting(position, 2.0);
+}
+
 bool wlHasTerrainLight(float tag) {
     return tag >= 40.0 && tag <= 62.0;
 }

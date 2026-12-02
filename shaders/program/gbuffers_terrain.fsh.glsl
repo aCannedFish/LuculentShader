@@ -1,7 +1,10 @@
 #define WL_RAW_RASTER_READ
 #define WL_TERRAIN_RECEIVER
 #include "/settings.glsl"
-#if ENABLE_COLOURED_LIGHTING == 1 && DEBUG_VIEW == 0
+#if GI_QUALITY > 0 && DEBUG_VIEW == 0
+#define RT_DEFER_TERRAIN_GI
+#endif
+#if (ENABLE_COLOURED_LIGHTING == 1 || GI_QUALITY > 0) && DEBUG_VIEW == 0
 #define WL_RECORD_TERRAIN_LIGHT
 bool wlDeferTerrain;
 vec3 wlDeferredDiffuse;
@@ -203,7 +206,12 @@ void main() {
 #ifdef WL_RECORD_TERRAIN_LIGHT
     vec3 relativeCamera = (gbufferModelViewInverse * vec4(vViewPos, 1.0)).xyz;
     // Keep all four tangent samples inside the earlier resident extent.
-    wlDeferTerrain = !wlKeepWorldLighting(relativeCamera, 2.0);
+    wlDeferTerrain = wlDeferTerrainLocal(relativeCamera);
+    bool recordSurface = wlDeferTerrain;
+#ifdef RT_DEFER_TERRAIN_GI
+    vec3 receiver = relativeCamera + fract(cameraPosition) + normalWorld * 0.025;
+    recordSurface = recordSurface || rtGiCoverage(receiver, ivec3(floor(cameraPosition))) > 0.0;
+#endif
 #endif
     wlPrepareTerrain(viewToAbsoluteWorld(vViewPos), normalWorld,
         normalize(mat3(gbufferModelViewInverse) * normalView));
@@ -297,7 +305,7 @@ void main() {
 #ifdef WL_RECORD_TERRAIN_LIGHT
     terrainLightPosition = vec4(0.0);
     terrainLightDetail = vec4(0.0);
-    if (wlDeferTerrain) {
+    if (recordSurface) {
         WlLateTerrain inputs = WlLateTerrain(vViewPos, normalWorld,
             normalize(mat3(gbufferModelViewInverse) * normalView), wlDeferredTangent,
             wlDeferredDiffuse, wlDeferredFloor, wlDeferredOcclusion);

@@ -47,41 +47,61 @@ uniform sampler2D depthtex2;
 uniform sampler2D colortex8;
 uniform sampler2D colortex10;
 
-#if ENABLE_COLOURED_LIGHTING == 1 && DEBUG_VIEW == 0
-// Restore the same local radiance, including its effect on the ambient floor.
-// The draw has already resolved all other material and atmosphere components.
+#if GI_QUALITY > 0 && DEBUG_VIEW == 0
+layout(rgba16f) uniform readonly image2D rtTerrainIndirectImage;
+#endif
+
+#if (ENABLE_COLOURED_LIGHTING == 1 || GI_QUALITY > 0) && DEBUG_VIEW == 0
+// Compose deferred terrain radiance before AO, sky and the reflected source
+// are resolved. Recover the navigation-floor correction once for both terms.
 vec3 wlTerrainLightCorrection(ivec2 pixel, out vec3 indirectCorrection) {
     WlLateTerrain p = wlReadTerrain(texelFetch(colortex8, pixel, 0), texelFetch(colortex10, pixel, 0));
-    vec3 world = viewToAbsoluteWorld(p.position);
-    uvec4 receivers;
-    vec4 weights;
-    wlSurfaceSamples(world, p.geometric, receivers, weights);
-    vec3 local = wlIrradianceAtSamples(p.normal, receivers, weights);
-    vec3 diffuseCorrection;
+    vec3 local = vec3(0.0);
     vec3 environment = vec3(0.0);
     vec3 highlight = vec3(0.0);
-    vec4 physical = texelFetch(colortex14, pixel, 0);
-    SurfaceMaterial material;
-    material.f0 = physical.rgb;
-    material.roughness = max(physical.a, MATERIAL_GLOSS_ROUGHNESS);
-    material.metallic = max(texelFetch(colortex2, pixel, 0).a, 0.0);
-    vec3 view = normalize(mat3(gbufferModelViewInverse) * -p.position);
-    bool reflective = ENABLE_MATERIAL_REFLECTIONS == 1 && MATERIAL_REFLECTION_STRENGTH > 0.0
-        && max(physical.r, max(physical.g, physical.b)) > 0.0001;
-    float anisotropy = MATERIAL_ANISOTROPY * (1.0 - material.roughness);
-    highlight = wlGlossFromSamples(material, p.normal, p.tangent, view, world, anisotropy,
-        receivers, weights, true, reflective, diffuseCorrection);
-    local = max(local + diffuseCorrection, vec3(0.0));
-    if (reflective) {
-        environment = local * materialSurfaceWeight(material, physical.a, dot(p.normal, view));
-        environment *= MATERIAL_REFLECTION_STRENGTH;
-        highlight *= MATERIAL_REFLECTION_STRENGTH;
+#if ENABLE_COLOURED_LIGHTING == 1
+    vec3 relative = (gbufferModelViewInverse * vec4(p.position, 1.0)).xyz;
+    if (wlDeferTerrainLocal(relative)) {
+        vec3 world = relative + cameraPosition;
+        uvec4 receivers;
+        vec4 weights;
+        wlSurfaceSamples(world, p.geometric, receivers, weights);
+        local = wlIrradianceAtSamples(p.normal, receivers, weights);
+        vec3 diffuseCorrection;
+        vec4 physical = texelFetch(colortex14, pixel, 0);
+        SurfaceMaterial material;
+        material.f0 = physical.rgb;
+        material.roughness = max(physical.a, MATERIAL_GLOSS_ROUGHNESS);
+        material.metallic = max(texelFetch(colortex2, pixel, 0).a, 0.0);
+        vec3 view = normalize(mat3(gbufferModelViewInverse) * -p.position);
+        bool reflective = ENABLE_MATERIAL_REFLECTIONS == 1 && MATERIAL_REFLECTION_STRENGTH > 0.0
+            && max(physical.r, max(physical.g, physical.b)) > 0.0001;
+        float anisotropy = MATERIAL_ANISOTROPY * (1.0 - material.roughness);
+        highlight = wlGlossFromSamples(material, p.normal, p.tangent, view, world, anisotropy,
+            receivers, weights, true, reflective, diffuseCorrection);
+        local = max(local + diffuseCorrection, vec3(0.0));
+        if (reflective) {
+            environment = local * materialSurfaceWeight(material, physical.a, dot(p.normal, view));
+            environment *= MATERIAL_REFLECTION_STRENGTH;
+            highlight *= MATERIAL_REFLECTION_STRENGTH;
+        }
     }
+#endif
     vec3 increase = local * (COLOURED_LIGHT_INTENSITY * p.localAo);
-    vec3 reducesFloor = min(max(luma(increase), 0.0), p.floorValue) * p.diffuse;
+    float floorDirect = min(max(luma(increase), 0.0), p.floorValue);
+    vec3 bounce = vec3(0.0);
+#if GI_QUALITY > 0
+    // localAo is the recorded 80% unoccluded mix. Recover the original AO
+    // for the separate 50% mix of indirect diffuse lighting.
+    float occlusion = clamp((p.localAo - 0.80) * 5.0, 0.0, 1.0);
+    vec3 gi = imageLoad(rtTerrainIndirectImage, pixel).rgb * mix(occlusion, 1.0, 0.5);
+    float floorGi = min(max(luma(gi), 0.0), p.floorValue - floorDirect);
+    bounce = (gi - floorGi) * p.diffuse;
+#endif
+    vec3 localIndirect = environment - floorDirect * p.diffuse;
     float transmission = 1.0 - getFogFactor(length(p.position));
-    indirectCorrection = (environment - reducesFloor) * transmission;
-    return (increase * p.diffuse + highlight) * transmission + indirectCorrection;
+    indirectCorrection = localIndirect * transmission + bounce;
+    return (increase * p.diffuse + highlight + localIndirect + bounce) * transmission;
 }
 #endif
 
@@ -94,7 +114,7 @@ void main() {
     bool viewmodel = depth != preHandDepth;
     float ambientVisibility = 1.0;
     vec3 indirectCorrection = vec3(0.0);
-#if ENABLE_COLOURED_LIGHTING == 1 && DEBUG_VIEW == 0
+#if (ENABLE_COLOURED_LIGHTING == 1 || GI_QUALITY > 0) && DEBUG_VIEW == 0
     float baseTag = viewmodel ? worldSource.a : opaque.a;
     if (wlHasTerrainLight(baseTag)) {
         vec3 localDelta = wlTerrainLightCorrection(ivec2(gl_FragCoord.xy), indirectCorrection);
