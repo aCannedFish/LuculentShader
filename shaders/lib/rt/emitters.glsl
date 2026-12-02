@@ -13,7 +13,6 @@ void rtCaptureMaterial(vec3 centre, int id, float nativeLevel, vec2 spriteCentre
     if (!isTerrainStage()) return;
     ivec3 cell = ivec3(floor(centre + 0.001)) - lpvOrigin(cameraPosition);
     bool nearCell = lpvInside(cell);
-    vec3 base = textureLod(gtexture, spriteCentre, 1.0).rgb * tint;
     vec3 lit = vec3(0.0);
     float peak = 0.0;
     float strongest = 0.0;
@@ -64,13 +63,17 @@ void rtCaptureMaterial(vec3 centre, int id, float nativeLevel, vec2 spriteCentre
     level = nativeLevel > 0.0 ? nativeLevel : round(15.0 * peak);
     uint material;
     if (level > 0.0) {
-        if (strongest == 0.0) lit = dot(base, base) > 0.001 ? base : vec3(1.0);
+        if (strongest == 0.0) {
+            vec3 base = textureLod(gtexture, spriteCentre, 1.0).rgb * tint;
+            lit = dot(base, base) > 0.001 ? base : vec3(1.0);
+        }
         vec3 hue = lit / max(0.001, max(lit.r, max(lit.g, lit.b)));
         material = lpvPackMaterial(hue, LPV_EMITTER, int(level), false);
     } else if (id == 100 || id == 106 || id == 110 || (id >= 200 && id < 300)) {
-        material = lpvPackMaterial(base, LPV_GLASS, 0, false);
+        // The near cell guides occupancy. Its submitted triangles supply RGB.
+        material = lpvPackMaterial(vec3(0.0), LPV_GLASS, 0, false);
     } else {
-        material = lpvPackMaterial(pow(base, vec3(2.2)), LPV_SOLID, int(round(skyLevel * 15.0)), true);
+        material = lpvPackMaterial(vec3(0.0), LPV_SOLID, int(round(skyLevel * 15.0)), true);
     }
     if (level > 0.0) {
         uint rank = uint(clamp(round(4096.0 * strongest), 1.0, 255.0));
