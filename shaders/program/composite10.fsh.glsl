@@ -36,7 +36,8 @@ void main() {
     }
 #endif
     vec3 position = waterSurfacePosition(uv, surface.a);
-    vec3 normal = waterInterfaceNormal(position, viewToAbsoluteWorld(position), surface.b);
+    vec3 world = viewToAbsoluteWorld(position);
+    vec3 normal = waterInterfaceNormal(position, world, waterImpactSlope(position, world, surface.b));
 #if DEBUG_VIEW == 0 && RT_OPTICS_STRIDE > 1
     vec3 scatter = texelFetch(colortex7, pixel, 0).rgb;
     // Match the forward lighting inputs at each native transmission sample.

@@ -59,9 +59,9 @@ vec3 wetSurfaceNormal(vec3 normalView, vec3 relative, float coverage, float foot
                                  vec2(5.3, -12.1), footprint);
     slope += waterWaveOctave(world, time, -0.61, 0.85, 1.3, 0.6, 0.012,
                              vec2(-37.7, 21.4), footprint);
-    slope += rainRippleSlope(world, time, footprint);
+    slope = slope * weatherRainAmount() + rainRippleSlope(world, time, footprint);
     vec3 ripple = mat3(gbufferModelView) * vec3(-slope.x, 0.0, -slope.y);
-    return normalize(normalView + ripple * coverage * weatherRainAmount());
+    return normalize(normalView + ripple * coverage);
 }
 
 #endif

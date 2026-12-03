@@ -35,7 +35,8 @@ void main() {
     if (any(notEqual(rtWaterAnchor(colortex9, pixel), pixel))) return;
     vec2 uv = gl_FragCoord.xy / vec2(viewWidth, viewHeight);
     vec3 position = waterSurfacePosition(uv, surface.a);
-    vec3 mirrorNormal = waterMirrorNormal(position);
+    vec3 world = viewToAbsoluteWorld(position);
+    vec3 mirrorNormal = waterMirrorNormal(position, world, waterImpactSlope(position, world, surface.b));
     vec3 direction = reflect(normalize(position), mirrorNormal);
     vec3 receiver;
     vec4 reflected = traceBslWaterReflection(colortex6, depthtex2, position, mirrorNormal, receiver);

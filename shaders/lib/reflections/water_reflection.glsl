@@ -550,7 +550,7 @@ vec3 transmitWaterSample(vec2 uv, vec3 position, vec3 opticalNormal, vec4 surfac
     return transmitted;
 }
 
-vec3 waterInterfaceNormal(vec3 position, vec3 originWorld, float sky) {
+vec3 waterInterfaceNormal(vec3 position, vec3 originWorld, vec2 rainSlope) {
     // 透射采用实际位移高度场的斜率；放大的微表面高光法线不代表一整段水柱的几何。
     // 水底变浅与波浪偏折均来自下方同一次 Snell 求解，不额外变换水底深度。
     vec3 opticalNormal = vec3(0.0, 1.0, 0.0);
@@ -559,11 +559,6 @@ vec3 waterInterfaceNormal(vec3 position, vec3 originWorld, float sky) {
     float resolved = waterResolvedWave(length(position), originWorld.y - cameraPosition.y, pixelAngle);
     opticalNormal = normalize(mix(opticalNormal, getWaterWaveNormal(originWorld.xz, frameTimeCounter), resolved));
 #endif
-    float footprint = 2.0 * abs(gbufferProjectionInverse[1][1]) * length(position)
-        / (max(viewHeight, 1.0) * max(abs(dot(normalize(position),
-            mat3(gbufferModelView) * vec3(0.0, 1.0, 0.0))), 0.1));
-    vec2 rainSlope = rainRippleSlope(originWorld.xz, frameTimeCounter, max(footprint, 0.055))
-        * smoothstep(0.95, 0.995, sky);
     return mat3(gbufferModelView)
         * normalize(opticalNormal + vec3(-rainSlope.x, 0.0, -rainSlope.y));
 }
@@ -586,7 +581,8 @@ vec3 applyWaterReflection(vec3 color, vec2 uv, float normalVariance) {
     vec3 incident = normalize(position);
     vec3 originWorld = viewToAbsoluteWorld(position);
 
-    vec3 opticalNormal = waterInterfaceNormal(position, originWorld, surface.b);
+    vec2 rainSlope = waterImpactSlope(position, originWorld, surface.b);
+    vec3 opticalNormal = waterInterfaceNormal(position, originWorld, rainSlope);
     vec4 bed = texelFetch(colortex7, ivec2(gl_FragCoord.xy), 0);
     vec3 transmitted = bed.rgb;
 #if RT_OPTICS_STRIDE > 1
@@ -598,7 +594,7 @@ vec3 applyWaterReflection(vec3 color, vec2 uv, float normalVariance) {
     float coherence = 1.0 / (1.0 + roughness);
     // 水下窗口需要清晰的波浪起伏；水上倒影使用更平缓的光学斜率，
     // 避免同一组放大法线把相邻倒影拉成相互交叠的碎片。
-    vec3 reflectionNormal = waterMirrorNormal(position);
+    vec3 reflectionNormal = waterMirrorNormal(position, originWorld, rainSlope);
     float weight = bslWaterFresnel(dot(reflectionNormal, -incident))
         * WATER_REFLECTION_STRENGTH;
     if (weight > 0.001) {

@@ -8,6 +8,13 @@ vec3 rainImpactHash(vec2 cell) {
     return fract((value.xxy + value.yzz) * value.zyx);
 }
 
+// Filter a circular wave over the sample footprint. As the crest widens,
+// reduce its height to preserve its integrated displacement.
+float rainRingSlope(float distance, float radius, float inverseWidth) {
+    float phase = (distance - radius) * inverseWidth;
+    return -phase * exp(-0.5 * phase * phase) * (0.004 * 0.018 * inverseWidth * inverseWidth);
+}
+
 vec2 rainRippleSlope(vec2 world, float time, float footprint) {
     float rain = weatherRainAmount() * clamp(rainBiome, 0.0, 1.0);
     float resolved = 1.0 - smoothstep(0.035, 0.22, footprint);
@@ -18,6 +25,7 @@ vec2 rainRippleSlope(vec2 world, float time, float footprint) {
     vec2 coordinate = world / cellSize;
     vec2 base = floor(coordinate - 0.5);
     vec2 slope = vec2(0.0);
+    float inverseWidth = inversesqrt(0.018 * 0.018 + footprint * footprint * 0.7);
     for (int x = 0; x < 2; x++) {
         for (int y = 0; y < 2; y++) {
             vec2 cell = base + vec2(float(x), float(y));
@@ -29,10 +37,12 @@ vec2 rainRippleSlope(vec2 world, float time, float footprint) {
             vec2 delta = world - centre;
             float distance = length(delta);
             float radius = 0.035 + age * 0.40;
-            float width = sqrt(0.018 * 0.018 + footprint * footprint * 0.7);
-            float ring = (distance - radius) / width;
             float envelope = smoothstep(0.0, 0.08, age) * (1.0 - age) * (1.0 - age);
-            float derivative = -ring * exp(-0.5 * ring * ring) * 0.004 / width;
+            float derivative = rainRingSlope(distance, radius, inverseWidth);
+            // The weaker trailing crest forms after the drop strikes. Both
+            // waves retire continuously before the next drop enters this cell.
+            float wake = smoothstep(0.18, 0.32, age);
+            derivative += 0.38 * wake * rainRingSlope(distance, radius - 0.08, inverseWidth);
             slope += delta / max(distance, 0.001) * derivative * envelope;
         }
     }
