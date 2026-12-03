@@ -20,6 +20,8 @@
 /* Sky lookup, circular celestial bodies and a continuous stellar background. */
 #include "/lib/atmosphere/sky_water.glsl"
 
+#include "/lib/atmosphere/cloud_illumination.glsl"
+
 vec3 getCloudRayWorld(vec2 uv) {
     return skyViewDirection(uv);
 }
@@ -61,16 +63,11 @@ vec4 traceVolumetricCloudsLit(vec3 origin, vec3 ray, float limit, bool reflectio
         samples = 16;
         lightSamples = 2;
     }
-    vec3 lightDirection = skyDaylight() > 0.5 ? skySunDirection() : skyMoonDirection();
-    vec3 direct = getSunLightColor() + getMoonLightColor();
+    vec3 lightDirection, direct, ambient, horizonLight;
+    float solarLimb;
+    cloudIncidentLight(ray, lightDirection, direct, ambient, horizonLight, solarLimb);
     float cosine = dot(ray, lightDirection);
     float phase = cloudPhase(cosine, 0.62) * 0.8 + cloudPhase(cosine, -0.20) * 0.2;
-    float day = skyDaylight();
-    vec3 ambient = mix(vec3(0.003, 0.0038, 0.005), vec3(0.22, 0.27, 0.33), day);
-    ambient *= mix(CLOUD_NIGHT_BRIGHTNESS * (0.2 + 0.8 * lunarIlluminatedFraction()), 1.0, day);
-    ambient += vec3(0.060, 0.020, 0.009) * atmosphereTwilight();
-    ambient = mix(ambient, vec3(luma(ambient)) * vec3(0.90, 0.95, 1.0) * 0.70,
-                  weatherRainAmount());
     float jitter = cloudCellHash(floor(gl_FragCoord.xy));
     vec4 bolt = lightningState();
     float flash = lightningPulse(bolt);
@@ -97,7 +94,11 @@ vec4 traceVolumetricCloudsLit(vec3 origin, vec3 ray, float limit, bool reflectio
         // shells and soften the contrast inside optically thick cloud masses.
         float multiple = exp(-opticalDepth * 0.28) * 0.22;
         float powder = 1.0 - exp(-density * 8.0);
+        // Below the solar limb the glow arrives from the broad horizon sky.
+        // Its attenuation cannot depend on a ray that now follows the moon.
+        float horizonVisibility = mix(1.0 - powder, lightTransmission, solarLimb);
         vec3 source = ambient * mix(0.40, 1.0, height)
+                    + horizonLight * mix(0.28, 1.0, height) * (0.35 + 0.65 * horizonVisibility)
                     + direct * (lightTransmission * phase * 5.0 + multiple) * mix(0.65, 1.0, powder);
         // The outer cloud field loses contrast before its density vanishes,
         // so the finite horizon blends into the same atmosphere as the sky.
