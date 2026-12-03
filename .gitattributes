@@ -1,2 +1,3 @@
 * text=auto eol=lf
 *.png binary
+shaders/textures/surface_rain.bin binary

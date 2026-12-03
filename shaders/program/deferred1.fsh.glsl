@@ -105,6 +105,14 @@ vec3 wlTerrainLightCorrection(ivec2 pixel, out vec3 indirectCorrection) {
 }
 #endif
 
+// A thin wet patch shows the change of sky reflection where a drop tilts its
+// film. The substrate is already shaded. This response needs no scene rays.
+float dampFilmSkyWeight(vec3 incident, vec3 normal, vec3 reflection) {
+    float cosine = clamp(dot(normal, -incident), 0.0, 1.0);
+    float fresnel = 0.0204 + 0.9796 * pow(1.0 - cosine, 5.0);
+    return fresnel * smoothstep(-0.12, 0.18, reflection.y);
+}
+
 void main() {
     vec2 uv = gl_FragCoord.xy / vec2(viewWidth, viewHeight);
     float depth = texture(depthtex0, uv).r;
@@ -220,6 +228,21 @@ void main() {
             float porosity = clamp(-surfaceCode, 0.0, 1.0);
             vec2 wet = wetGroundCoverage(relative, worldNormal, geometry.b, porosity, footprint);
             color *= 1.0 - wet.x * mix(0.12, 0.24, porosity) - wet.y * 0.18;
+            vec2 impactSlope = vec2(0.0);
+            if (wet.x > 0.001 && PUDDLE_REFLECTION_STRENGTH > 0.0) {
+                impactSlope = rainRippleSlope(atmosphereWorldXZ(relative.xz), frameTimeCounter, footprint);
+                float film = wet.x * (1.0 - 0.85 * porosity) * (1.0 - smoothstep(0.015, 0.18, wet.y));
+                if (film > 0.001 && dot(impactSlope, impactSlope) > 1e-9) {
+                    vec3 incident = normalize(relative);
+                    vec3 tilted = normalize(worldNormal + vec3(-impactSlope.x, 0.0, -impactSlope.y));
+                    vec3 flatRay = reflect(incident, worldNormal);
+                    vec3 tiltedRay = reflect(incident, tilted);
+                    float weight = dampFilmSkyWeight(incident, tilted, tiltedRay)
+                                 - dampFilmSkyWeight(incident, worldNormal, flatRay);
+                    vec3 change = (skyAtmosphereRadiance(normalize(flatRay + tiltedRay)) - color) * weight;
+                    color = max(color + change * (film * PUDDLE_REFLECTION_STRENGTH), vec3(0.0));
+                }
+            }
             if (wet.y > 0.015 && PUDDLE_REFLECTION_STRENGTH > 0.0) {
                 vec3 position = screenToView(uv, depth);
                 vec3 view = normalize(-position);
@@ -236,7 +259,7 @@ void main() {
                 coating.f0 = vec3(0.025);
                 coating.roughness = 0.065;
                 coating.metallic = 0.0;
-                vec3 wetNormal = wetSurfaceNormal(normal, relative, wet.y, footprint);
+                vec3 wetNormal = wetSurfaceNormal(normal, relative, wet.y, footprint, impactSlope);
                 vec3 wetWorld = normalize(mat3(gbufferModelViewInverse) * wetNormal);
                 float fresnel = 0.02 + 0.98 * pow(1.0 - max(dot(wetNormal, view), 0.0), 5.0);
                 vec3 mirror = puddleMirrorRadiance(colortex15, depthtex2, position, wetNormal);

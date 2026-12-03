@@ -56,16 +56,4 @@ vec3 applyRainOverlay(vec3 background, vec4 parameters, bool waterPresent) {
 }
 
 // 原版水花的蓝色贴图及其低红色青色变体共用雨丝配色。
-// 仅在降雨群系、相机未入水时调整；中性色、暖色及明亮青色不受影响。
-float rainParticleWeight(vec3 texel) {
-    if (isEyeInWater != 0 || weatherRainAmount() <= 0.001 || rainBiome <= 0.001) {
-        return 0.0;
-    }
-    float blue = smoothstep(0.18, 0.32, texel.b - max(texel.r, texel.g));
-    float cyan = (1.0 - smoothstep(0.04, 0.12, texel.r))
-               * smoothstep(0.45, 0.65, min(texel.g, texel.b))
-               * (1.0 - smoothstep(0.04, 0.10, abs(texel.g - texel.b)));
-    return max(blue, cyan) * rainBiome;
-}
-
 #endif

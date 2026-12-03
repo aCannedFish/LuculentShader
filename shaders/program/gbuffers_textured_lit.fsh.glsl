@@ -70,22 +70,16 @@ layout(location=4) out vec4 fullOut4;
 */
 #include "/lib/atmosphere/fog_forward.glsl"
 
-/* Rain impacts use the same neutral illumination and palette as rain streaks.
- * Classification follows gtexture and vertex tint together; other particle hues
- * retain their ordinary lighting, including bright soul-fire textures.
- */
-#include "/lib/weather/rain_particles.glsl"
 
 void main() {
     // 1. 材质颜色
     vec4 texel = texture(gtexture, vTexCoord);
     vec4 albedo = texel * vColor;
-    vec3 rawAlbedo = albedo.rgb;
     // 光照在相同的线性空间中计算；透明度保持原值。
-    albedo.rgb = toLinearSpace(albedo.rgb);
     if ((isParticleStage() && albedo.a <= 0.001) || albedo.a < alphaTestRef) {
         discard;
     }
+    albedo.rgb = toLinearSpace(albedo.rgb);
 
     // 2. 准备光照参数
     vec3 normalView = vNormalView;
@@ -96,11 +90,9 @@ void main() {
     // 3. 完整的阴影 + 光照，和地形的处理完全一致
     vec3 shadow = getShadowFactor(vShadowClipPos, normalView, viewDistance);
     vec3 color = computeLighting(albedo.rgb, normalView, lmColor, lmCoord, shadow, vViewPos);
-    vec4 rainLayer;
-    color = shadeRainParticle(color, rawAlbedo, lmCoord, albedo.a, rainLayer);
 
     // 4. 雾
-    color = applyRainParticleFog(color, rawAlbedo, viewDistance, albedo.a, rainLayer);
+    color = applySurfaceFog(color, viewDistance);
 
     writeGBuffers(color, normalView, lmCoord, shadow, isParticleStage() ? MAT_BILLBOARD : MAT_SOLID, albedo.a);
 }

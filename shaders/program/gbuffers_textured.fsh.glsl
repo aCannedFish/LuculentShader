@@ -72,11 +72,6 @@ layout(location=4) out vec4 fullOut4;
 */
 #include "/lib/atmosphere/fog_forward.glsl"
 
-/* Rain impacts use the same neutral illumination and palette as rain streaks.
- * Classification follows gtexture and vertex tint together; other particle hues
- * retain their ordinary lighting, including bright soul-fire textures.
- */
-#include "/lib/weather/rain_particles.glsl"
 
 void main() {
     // 1. 材质颜色 = 图集上的贴图 × 顶点染色
@@ -84,26 +79,23 @@ void main() {
     //    （GLSL 330 之后改名为 gtexture()，本项目统一用 120 的写法）
     vec4 texel = texture(gtexture, vTexCoord);
     vec4 albedo = texel * vColor;
-    vec3 rawAlbedo = albedo.rgb;
     // 光照在相同的线性空间中计算；透明度保持原值。
-    albedo.rgb = toLinearSpace(albedo.rgb);
 
     // 2. alpha 测试：透明像素丢弃
     if ((isParticleStage() && albedo.a <= 0.001) || albedo.a < alphaTestRef) {
         discard;
     }
+    albedo.rgb = toLinearSpace(albedo.rgb);
 
     // 3. 只受环境光影响：直接乘光照贴图颜色。
     //    这样夜里/洞里粒子会自然变暗，但不会被阳光的阴影切成两半。
     vec2 lmCoord = prepareLightmapCoord(vLightmapCoord);
     vec3 lmColor = sampleLightmapColor(lmCoord);
     vec3 color = albedo.rgb * lmColor * AMBIENT_STRENGTH;
-    vec4 rainLayer;
-    color = shadeRainParticle(color, rawAlbedo, lmCoord, albedo.a, rainLayer);
 
     // 4. 雾
     float viewDistance = length(vViewPos);
-    color = applyRainParticleFog(color, rawAlbedo, viewDistance, albedo.a, rainLayer);
+    color = applySurfaceFog(color, viewDistance);
 
     // 5. 写出。阴影系数填 1（不受阴影影响），材质标记用 SOLID。
     //    即使不参与阴影，也要往 colortex2 写字，

@@ -49,7 +49,7 @@ vec2 wetGroundCoverage(vec3 relative, vec3 normalWorld, float skyLight,
 
 // 积水中的轻微风雨扰动，雨停后逐渐平静；像素无法分辨的短波平滑消退。
 // 与水面相同使用两层随机噪声而不是正弦，远处积水不再出现规则条纹。
-vec3 wetSurfaceNormal(vec3 normalView, vec3 relative, float coverage, float footprint) {
+vec3 wetSurfaceNormal(vec3 normalView, vec3 relative, float coverage, float footprint, vec2 impactSlope) {
     if (coverage <= 0.001 || weatherRainAmount() <= 0.001) {
         return normalView;
     }
@@ -59,7 +59,7 @@ vec3 wetSurfaceNormal(vec3 normalView, vec3 relative, float coverage, float foot
                                  vec2(5.3, -12.1), footprint);
     slope += waterWaveOctave(world, time, -0.61, 0.85, 1.3, 0.6, 0.012,
                              vec2(-37.7, 21.4), footprint);
-    slope = slope * weatherRainAmount() + rainRippleSlope(world, time, footprint);
+    slope = slope * weatherRainAmount() + impactSlope;
     vec3 ripple = mat3(gbufferModelView) * vec3(-slope.x, 0.0, -slope.y);
     return normalize(normalView + ripple * coverage);
 }
