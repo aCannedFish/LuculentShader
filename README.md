@@ -4,9 +4,7 @@ Luculent RT 是 Luculent 0.4.0 的独立 Iris 光影包。游戏用原生几何�
 
 ## 安装
 
-在 Iris 菜单中加载分发 ZIP，或将含有 `shaders/` 的 `Luculent-RT` 目录放入当前实例的 `shaderpacks/`。Luculent 和 Luculent RT 可并列安装，各自保存设置。
-
-独立资源包 `Luculent-Materials-Surface-01.zip` 提供 371 张原版方块纹理对应的 LabPBR 1.3 法线与材质贴图。要查看完整材质效果，请在资源包菜单启用它，并将它放在旧版 Luculent Materials 上方。普通原版纹理也能使用光影。
+本机使用固定目录 `shaderpacks/Luculent-RT` 和 `resourcepacks/Luculent-Materials`。完整材质包提供 LabPBR 1.3 贴图，四种火把的火焰和木柄分别着色。选定这两个包后，更新时直接重载。
 
 ## 光照
 

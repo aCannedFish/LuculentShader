@@ -1,6 +1,7 @@
 #ifndef LUCULENT_RT_RADIANCE
 #define LUCULENT_RT_RADIANCE
 #include "/lib/rt/trace.glsl"
+#include "/lib/rt/material_emission.glsl"
 #include "/lib/rt/lights.glsl"
 #include "/lib/lighting/local_volume.glsl"
 
@@ -50,7 +51,8 @@ vec3 rtOutgoing(RtHit hit, vec3 position, vec3 sunVisibility) {
     block = wlSurface(position + floor(cameraPosition), hit.normal);
 #endif
     vec3 sky = pow(max(skyColor, vec3(0.0)), vec3(2.2)) * hit.light.y * hit.light.y * 0.28;
-    return hit.albedo * (sky + block + sunVisibility + hit.light.z * 1.8);
+    float emission = hit.light.z * rtMaterialEmission(hit, 1.0);
+    return hit.albedo * (sky + block + sunVisibility + emission * 1.8);
 }
 #ifdef RT_WATER_MATCH_LIGHTING
 #include "/lib/lighting/lighting_transport.glsl"
@@ -82,7 +84,7 @@ vec3 rtWaterMirrorOutgoing(RtHit hit, vec3 position, sampler2D depths) {
 #endif
     float minimum = MIN_AMBIENT_LIGHT * (0.75 + 0.25 * max(hit.normal.y, 0.0));
     ambient += max(minimum - luma(ambient), 0.0);
-    float emission = hit.light.w * ORE_GLOW_STRENGTH * 4.0;
+    float emission = rtMaterialEmission(hit, hit.light.w) * ORE_GLOW_STRENGTH * 4.0;
     return hit.albedo * (ambient + direct + emission);
 }
 #endif
