@@ -1,4 +1,5 @@
 #define WL_RAW_RASTER_READ
+#define RT_WATER_MATCH_LIGHTING
 // Water optical stage 10: transmitted radiance.
 /* RENDERTARGETS: 7 */
 #include "/lib/water/native_optics.glsl"

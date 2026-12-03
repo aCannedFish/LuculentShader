@@ -550,6 +550,8 @@ vec3 transmitWaterSample(vec2 uv, vec3 position, vec3 opticalNormal, vec4 surfac
     return transmitted;
 }
 
+#include "/lib/water/dielectric_ray.glsl"
+
 vec3 waterInterfaceNormal(vec3 position, vec3 originWorld, vec2 rainSlope) {
     // 透射采用实际位移高度场的斜率；放大的微表面高光法线不代表一整段水柱的几何。
     // 水底变浅与波浪偏折均来自下方同一次 Snell 求解，不额外变换水底深度。
@@ -595,7 +597,7 @@ vec3 applyWaterReflection(vec3 color, vec2 uv, float normalVariance) {
     // 水下窗口需要清晰的波浪起伏；水上倒影使用更平缓的光学斜率，
     // 避免同一组放大法线把相邻倒影拉成相互交叠的碎片。
     vec3 reflectionNormal = waterMirrorNormal(position, originWorld, rainSlope);
-    float weight = bslWaterFresnel(dot(reflectionNormal, -incident))
+    float weight = waterDielectricRay(incident, opticalNormal, 1.0 / WATER_IOR).reflectance
         * WATER_REFLECTION_STRENGTH;
     if (weight > 0.001) {
 #ifdef LUCULENT_WATER_COMPOSITION
@@ -606,7 +608,7 @@ vec3 applyWaterReflection(vec3 color, vec2 uv, float normalVariance) {
         reflected *= WATER_REFLECTION_BRIGHTNESS;
     }
     // 倒影直接与透射混合：夜晚、雨天的天空暗而灰，水面也随之变暗、变灰。
-    vec3 result = mix(bslWaterSurfaceColour(transmitted), reflected, weight);
+    vec3 result = mix(transmitted, reflected, weight);
 
     vec4 shadowClip = shadowProjection * shadowModelView * gbufferModelViewInverse * vec4(position, 1.0);
     float directSky = smoothstep(0.80, 0.99, surface.b);

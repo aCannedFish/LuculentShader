@@ -35,23 +35,76 @@ vec4 rtVisibleBedRadiance(vec3 point, vec3 normal) {
     return sum * coverage;
 }
 
-// 水下光程、消光和接收面使用同一条 Snell 光线。照相机看不到的部分使用
-// 该实际交点的材质、天光和局部照明；穿过玻璃时沿原光线累计透射。
+// Intersect the ray with a native tagged face. Iterate until the intersection
+// projects back into the depth texel that supplied that plane. The starting
+// texel only seeds the search and cannot colour a hit in another texel.
+WaterRayHit rtProjectedBed(vec2 uv, vec3 origin, vec3 ray, float limit) {
+    ivec2 size = textureSize(depthtex2, 0);
+    ivec2 pixel = ivec2(uv * vec2(size));
+    for (int attempt = 0; attempt < 4; ++attempt) {
+        vec2 centre = (vec2(pixel) + 0.5) / vec2(size);
+        float depth = texelFetch(depthtex2, pixel, 0).r;
+        float tag = texelFetch(colortex6, pixel, 0).a;
+        if (depth >= 0.999999 || tag >= 2.5 || fract(tag) < 0.0625 || fract(tag) >= 0.4375) break;
+        vec3 normal = mat3(gbufferModelView) * waterAxisNormal(tag);
+        float cosine = dot(normal, ray);
+        if (cosine >= -0.0001) break;
+        float t = dot(screenToView(centre, depth) - origin, normal) / cosine;
+        vec3 hit = origin + ray * t;
+        if (t <= 0.0 || t > limit || hit.z >= -near) break;
+        vec2 projected = waterProjectPixel(hit, vec2(size));
+        if (any(lessThan(projected, vec2(0.0))) || any(greaterThanEqual(projected, vec2(size)))) break;
+        ivec2 target = ivec2(projected);
+        if (all(equal(target, pixel))) return WaterRayHit(centre, t, false);
+        pixel = target;
+    }
+    return WaterRayHit(uv, -1.0, false);
+}
+
+// The verified plane bounds the search for nearer foreground geometry. A
+// nearly axial ray can stay in one screen pixel for its entire visible path.
+WaterRayHit rtScreenBed(vec2 uv, vec3 position, vec3 ray, float limit) {
+    vec3 offset = cross(normalize(position), ray);
+    if (dot(offset, offset) > 1e-12) {
+        WaterRayHit plane = rtProjectedBed(uv, position, ray, limit);
+        float end = plane.distance > 0.0 ? min(plane.distance + 0.02, limit) : limit;
+        WaterRayHit trace = traceWaterGeometry(uv, position, ray, end, depthtex2);
+        if (trace.distance > 0.0 && (plane.distance <= 0.0 || trace.distance < plane.distance)
+            && waterCameraHitSupported(trace, position, ray, depthtex2, false)) return trace;
+        return plane;
+    }
+    ivec2 pixel = ivec2(uv * vec2(textureSize(depthtex2, 0)));
+    float depth = texelFetch(depthtex2, pixel, 0).r;
+    if (depth < 0.999999) {
+        float distance = dot(screenToView(uv, depth) - position, ray);
+        if (distance > 0.0 && distance <= limit) return WaterRayHit(uv, distance, false);
+    }
+    return WaterRayHit(uv, -1.0, false);
+}
+
+// Integrate each water interval before applying the next glass filter. Only
+// the measured receiver distance determines Beer-Lambert attenuation.
 vec3 rtWaterBed(vec2 uv, vec3 position, vec3 normal, vec3 scatter) {
-    float eta = 1.0 / mix(1.0, WATER_IOR, WATER_REFRACTION_STRENGTH);
-    vec3 viewRay = refract(normalize(position), normal, eta);
+    vec3 viewRay = waterDielectricRay(normalize(position), normal, 1.0 / WATER_IOR).direction;
     vec3 ray = normalize(mat3(gbufferModelViewInverse) * viewRay);
     vec3 start = (gbufferModelViewInverse * vec4(position, 1.0)).xyz + fract(cameraPosition);
-    float travelled = 0.004;
+    // The scattering opacity is defined over one block. A vanishing water
+    // path at the bank transmits the actual material colour continuously.
+    vec3 extinction = waterExtinctionCoefficient() - log(max(1.0 - WATER_SURFACE_OPACITY, 0.001));
+    float travelled = 0.0;
     vec3 transfer = vec3(1.0);
+    vec3 radiance = vec3(0.0);
     for (int layer = 0; layer < 4; ++layer) {
         RtHit hit;
-        if (rtFirstHit(start + ray * travelled, ray, 48.0 - travelled, hit) != RT_HIT) break;
-        travelled += hit.distance;
+        float begin = travelled + 0.004;
+        if (begin >= 48.0 || rtFirstHit(start + ray * begin, ray, 48.0 - begin, hit) != RT_HIT) break;
+        vec3 attenuation = exp(-extinction * (0.004 + hit.distance));
+        radiance += transfer * (1.0 - attenuation) * scatter;
+        transfer *= attenuation;
+        travelled = begin + hit.distance;
         vec3 point = start + ray * travelled;
         if (hit.glass) {
             transfer *= mix(vec3(1.0), sqrt(hit.albedo), 0.65);
-            travelled += 0.004;
             continue;
         }
         vec4 visible = rtVisibleBedRadiance(point, hit.normal);
@@ -60,12 +113,18 @@ vec3 rtWaterBed(vec2 uv, vec3 position, vec3 normal, vec3 scatter) {
             float pixelAngle = 2.0 * abs(gbufferProjectionInverse[1][1]) / max(viewHeight, 1.0);
             float footprint = (length(position) + travelled) * pixelAngle * float(RT_OPTICS_STRIDE);
             rtFilterMirrorTexel(hit, ray, footprint);
-            bed += (1.0 - visible.a) * rtOutgoing(hit, point, rtSunlight(hit, point, shadowtex0));
+            bed += (1.0 - visible.a) * rtWaterMirrorOutgoing(hit, point, shadowtex0);
         }
-        vec3 attenuation = exp(-(waterExtinctionCoefficient() + WATER_SURFACE_OPACITY * 3.0) * travelled);
-        return mix(scatter, bed * transfer, attenuation);
+        return radiance + transfer * bed;
     }
-    // At the finite scene boundary the existing distant solver projects the
-    // same Snell direction onto a bed observed in native pre-water depth.
-    return distantWaterBed(uv, position, normal, scatter);
+
+    WaterRayHit bed = rtScreenBed(uv, position, viewRay, far);
+    if (bed.distance > travelled && waterCameraHitSupported(bed, position, viewRay, depthtex2, false)) {
+        ivec2 pixel = ivec2(waterBedUv(bed.uv) * vec2(textureSize(colortex6, 0)));
+        vec3 colour = texelFetch(colortex6, pixel, 0).rgb;
+        vec3 attenuation = exp(-extinction * (bed.distance - travelled));
+        return radiance + transfer * mix(scatter, colour, attenuation);
+    }
+    // Without a receiver the remaining water column tends to its scatter colour.
+    return radiance + transfer * scatter;
 }

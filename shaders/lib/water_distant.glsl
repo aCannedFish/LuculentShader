@@ -42,45 +42,6 @@ vec3 waterAirDirection(vec3 position, vec3 opticalNormal) {
 
 #include "/lib/water/mirror_normal.glsl"
 
-// Air-side appearance has its own BSL wave field; the displaced Snell
-// interface and all distant transmission helpers below retain their inputs.
-
-
-// One Snell ray meets a local bed-height estimate, then samples a real opaque
-// texel. The straight camera sample supplies a fallback at disocclusions.
-vec3 distantWaterBed(vec2 uv, vec3 position, vec3 normal, vec3 scatter) {
-    ivec2 pixel = ivec2(gl_FragCoord.xy);
-    float depth = texelFetch(depthtex1, pixel, 0).r;
-    if (depth >= 0.999999) return scatter;
-    vec3 up = mat3(gbufferModelView) * vec3(0.0, 1.0, 0.0);
-    vec3 bed = screenToView(uv, depth);
-    vec3 ray = refract(normalize(position), normal, 1.0 / mix(1.0, WATER_IOR, WATER_REFRACTION_STRENGTH));
-    float column = max(dot(position - bed, up), 0.0);
-    float travel = min(column / max(-dot(ray, up), 0.015), 48.0);
-    vec3 target = position + ray * travel;
-    vec2 size = vec2(textureSize(depthtex1, 0));
-    if (target.z < -near) {
-        vec2 projected = waterProjectPixel(target, size);
-        if (all(greaterThanEqual(projected, vec2(0.0))) && all(lessThan(projected, size))) {
-            ivec2 tap = ivec2(projected);
-            vec2 tapUv = (vec2(tap) + 0.5) / size;
-            float observedDepth = texelFetch(depthtex1, tap, 0).r;
-            vec3 observed = screenToView(tapUv, min(observedDepth, 0.99999));
-            if (observedDepth < 0.999999 && dot(position - observed, up) >= 0.0
-                && abs(dot(observed - target, up)) < max(0.25, column * 0.2)) pixel = tap;
-        }
-    }
-    vec3 attenuation = exp(-(waterExtinctionCoefficient() + vec3(WATER_SURFACE_OPACITY * 3.0)) * travel);
-    vec3 colour = texelFetch(colortex6, pixel, 0).rgb;
-    vec2 source = (vec2(pixel) + 0.5) / size;
-    vec4 layer = waterScreenLayer(source);
-    if (layer.a > 0.001) {
-        vec3 front = screenToView(source, texelFetch(depthtex0, pixel, 0).r);
-        if (dot(front - position, up) < 0.0) colour = applyTransparentLayer(colour, layer);
-    }
-    return mix(scatter, colour, attenuation);
-}
-
 // Only transmission is reconstructed from the coarse tile. The reflected
 // scene is always queried on the current pixel's own ray.
 bool readDistantBed(vec3 centre, out vec3 bed) {

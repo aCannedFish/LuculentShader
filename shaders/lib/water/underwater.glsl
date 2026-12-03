@@ -113,26 +113,22 @@ vec4 applyUnderwaterOptics(vec2 uv) {
 #ifdef WATER_TRANSMISSION_PASS
     // Prepare only the air side here. The hand-free depth and the forward
     // transparent planes are still available before C7 changes roles.
-    float cosine = clamp(dot(rayWorld, waveNormal), 0.0, 1.0);
-    float discriminant = 1.0 - WATER_IOR * WATER_IOR * (1.0 - cosine * cosine);
-    float edgeWidth = max(fwidth(discriminant) * 1.5, 0.008);
-    float window = smoothstep(-edgeWidth, edgeWidth, discriminant);
-    float reflectance = waterDielectricFresnel(cosine, WATER_IOR);
+    WaterDielectricRay exitRay = waterDielectricRay(rayWorld, -waveNormal, WATER_IOR);
+    float edgeWidth = max(fwidth(exitRay.discriminant) * 1.5, 0.008);
+    float window = smoothstep(-edgeWidth, edgeWidth, exitRay.discriminant);
     vec3 air = vec3(0.0);
     float transmission = 0.0;
-    if (airCoverage > 0.001 && window > 0.001 && discriminant > 0.0) {
-        vec3 airDirection = normalize(refract(rayWorld, -waveNormal, WATER_IOR));
-        vec3 sampleDirection = normalize(mix(rayWorld, airDirection, WATER_REFRACTION_STRENGTH));
+    if (airCoverage > 0.001 && exitRay.discriminant > 0.0) {
         vec2 radianceUv;
         bool inside;
-        air = waterExitRadiance(uv, interfaceView, sampleDirection, radianceUv, inside);
+        air = waterExitRadiance(uv, interfaceView, exitRay.direction, radianceUv, inside);
 #if DEBUG_VIEW == 0
         if (rainStrength > 0.001 && inside) {
             bool waterPresent = texture(colortex9, radianceUv).a > 0.5;
             air = applyRainOverlay(air, waterScreenParameters(radianceUv), waterPresent);
         }
 #endif
-        transmission = (1.0 - reflectance) * window;
+        transmission = (1.0 - exitRay.reflectance) * window;
     }
     return vec4(air, transmission);
 #else
