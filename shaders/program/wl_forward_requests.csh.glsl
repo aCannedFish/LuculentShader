@@ -59,7 +59,9 @@ void main() {
     uint bucket = 8u * group + uint(wlReceiverOctant(cell));
     if ((wlShadeMasks[bucket][bit >> 5] & (1u << uint(bit & 31))) != 0u) return;
     if (wlHiddenForwardCell(relative)) {
+#ifdef WL_MEASURE_RECEIVER_STATS
         atomicAdd(wlCounts[12], 1u);
+#endif
         return;
     }
     atomicOr(wlShadeMasks[bucket][bit >> 5], 1u << uint(bit & 31));

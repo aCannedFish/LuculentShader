@@ -63,8 +63,8 @@ vec3 wlGlossFromSamples(SurfaceMaterial material, vec3 normal, vec3 tangent, vec
         ivec3 cell = wlPosition(wlReadReceiverKeys(receiver), origin);
         vec3 fromCentre = (world - vec3(origin)) - (vec3(cell - origin) + 0.5);
         for (uint head = wlReadFirstContribution(bank + receiver); head != 0u;) {
-            uint index = head - 1u;
-            uvec2 item = wlVisibilityNodes[index];
+            uint index;
+            uvec2 item = wlLoadVisibilityNode(head, index);
             head = item.x;
             uint emitter = wlVisibilityKey(item, cell);
             if (emitter != lastKey) {

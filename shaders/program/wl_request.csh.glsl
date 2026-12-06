@@ -23,5 +23,7 @@ void main() {
     int bit = p.x + 4 * p.y + 16 * p.z;
     uint bucket = 8u * group + uint(wlReceiverOctant(cell));
     atomicOr(wlShadeMasks[bucket][bit >> 5], 1u << uint(bit & 31));
+#ifdef WL_MEASURE_RECEIVER_STATS
     atomicAdd(wlCounts[14], 1u);
+#endif
 }

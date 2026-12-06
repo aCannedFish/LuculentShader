@@ -50,6 +50,19 @@ layout(std430, binding = 8) buffer WorldLightVisibility {
     uvec2 wlVisibilityNodes[];
 };
 
+// Both contribution banks fit below bit 31. An otherwise empty head can
+// hold a scalar terminal directly; its next pointer is implicitly zero.
+const uint wlInlineVisibility = 0x80000000u;
+
+uvec2 wlLoadVisibilityNode(uint link, out uint index) {
+    if ((link & wlInlineVisibility) != 0u) {
+        index = 0u;
+        return uvec2(0u, link & ~wlInlineVisibility);
+    }
+    index = link - 1u;
+    return wlVisibilityNodes[index];
+}
+
 uint wlVisibilityKey(uvec2 node, ivec3 receiver) {
     uint bits = node.y;
     ivec3 delta = ivec3(bits & 31u, (bits >> 5u) & 31u, (bits >> 10u) & 31u) - 16;

@@ -261,6 +261,12 @@ void wlAppendVisibility(uint rid, ivec3 receiver, uint emitter, uvec2 transfer) 
     uvec3 encoded = uvec3(delta + 16);
     uint steps = uint(clamp(round(wlUnpack(transfer).r * 4.0), 1.0, 4.0));
     bool scalar = all(equal(transfer, wlPack(vec3(float(steps) * 0.25))));
+    uint bits = encoded.x | (encoded.y << 5u) | (encoded.z << 10u) | ((steps - 1u) << 15u);
+    uint previous = wlFirstContribution[rid];
+    if (scalar && previous == 0u) {
+        wlFirstContribution[rid] = wlInlineVisibility | bits;
+        return;
+    }
     uint size = scalar ? 1u : 2u;
     uint n = atomicAdd(wlCounts[9], size);
     if (n > wlContributionLimit - size) {
@@ -269,12 +275,11 @@ void wlAppendVisibility(uint rid, ivec3 receiver, uint emitter, uvec2 transfer) 
         return;
     }
     uint writeIndex = (uint(frameCounter) & 1u) * wlContributionLimit + n;
-    uint bits = encoded.x | (encoded.y << 5u) | (encoded.z << 10u) | ((steps - 1u) << 15u);
     if (!scalar) {
         bits |= 1u << 17u;
         wlVisibilityNodes[writeIndex + 1u] = transfer;
     }
-    wlVisibilityNodes[writeIndex] = uvec2(wlFirstContribution[rid], bits);
+    wlVisibilityNodes[writeIndex] = uvec2(previous, bits);
     wlFirstContribution[rid] = writeIndex + 1u;
 }
 
@@ -344,9 +349,19 @@ void wlShadeReceiver(uint slot, ivec3 cell, uint group, uint bank) {
     for (int face = 0; face < 6; ++face) lobes[face] = vec3(0.0);
     if (frameCounter > 1 && old.x == wlReceiverKeys[slot] && all(equal(old.yz, signature.xy)) &&
         old.w + 1u == uint(frameCounter)) {
-        for (uint head = wlFirstContribution[oldRid]; head != 0u;) {
-            uint index = head - 1u;
-            uvec2 item = wlVisibilityNodes[index];
+#ifdef WL_MEASURE_RECEIVER_STATS
+        atomicAdd(wlCounts[11], 1u);
+#endif
+        uint previousHead = wlFirstContribution[oldRid];
+        // With unchanged light colour the six lobes are already current. A
+        // lone scalar head contains no pointer into the previous frame's bank.
+        if (!recolour && (previousHead & wlInlineVisibility) != 0u) {
+            wlFirstContribution[rid] = previousHead;
+            return;
+        }
+        for (uint head = previousHead; head != 0u;) {
+            uint index;
+            uvec2 item = wlLoadVisibilityNode(head, index);
             head = item.x;
             uint emitterKey = wlVisibilityKey(item, cell);
             uvec2 transfer = wlVisibilityValue(index, item.y);
@@ -365,9 +380,10 @@ void wlShadeReceiver(uint slot, ivec3 cell, uint group, uint bank) {
         if (recolour) {
             for (int face = 0; face < 6; ++face)
                 wlLobes[slot * 6u + uint(face)] = wlPack(lobes[face]);
+#ifdef WL_MEASURE_RECEIVER_STATS
             atomicAdd(wlCounts[13], 1u);
+#endif
         }
-        atomicAdd(wlCounts[11], 1u);
         return;
     }
     if ((wlGroupFlags[group] & wlGroupCrowded) == 0u) {

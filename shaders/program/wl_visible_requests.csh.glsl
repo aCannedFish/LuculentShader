@@ -29,8 +29,12 @@ void wlRequestVisibleCell(ivec3 cell, uint bank) {
     uint flag = 1u << uint(bit & 31);
     if ((wlShadeMasks[bucket][bit >> 5] & flag) != 0u) return;
     if (wlAddReceiver(cell) >= wlReceiverCount) return;
+#ifdef WL_MEASURE_RECEIVER_STATS
     uint previous = atomicOr(wlShadeMasks[bucket][bit >> 5], flag);
     if ((previous & flag) == 0u) atomicAdd(wlCounts[15], 1u);
+#else
+    atomicOr(wlShadeMasks[bucket][bit >> 5], flag);
+#endif
 }
 
 void wlRequestGroupCell(ivec3 cell, uint bank) {
