@@ -1,6 +1,7 @@
 // Iris exposes the block's own emission level in at_midBlock.w. Sample the
 // sprite in its native atlas bounds. LabPBR reserves alpha 255 for no emission.
 #include "/lib/rt/world_register.glsl"
+#include "/lib/material/glass.glsl"
 uniform sampler2D specular;
 uniform int rtEmitterSamples;
 void rtCaptureMaterial(vec3 centre, int id, float nativeLevel, vec2 spriteCentre,
@@ -69,7 +70,7 @@ void rtCaptureMaterial(vec3 centre, int id, float nativeLevel, vec2 spriteCentre
         }
         vec3 hue = lit / max(0.001, max(lit.r, max(lit.g, lit.b)));
         material = lpvPackMaterial(hue, LPV_EMITTER, int(level), false);
-    } else if (id == 100 || id == 106 || id == 110 || (id >= 200 && id < 300)) {
+    } else if (id == 100 || id == 106 || glassBlock(id) || (id >= 200 && id < 300)) {
         // The near cell guides occupancy. Its submitted triangles supply RGB.
         material = lpvPackMaterial(vec3(0.0), LPV_GLASS, 0, false);
     } else {

@@ -94,23 +94,24 @@ void main() {
         return;
     }
     vec3 origin = vec3(cell - cameraCell) + 0.5;
-    uint links = 0u;
+    uvec3 links = uvec3(0u);
     for (int i = 0; i < rtInterpolationCorners; ++i) {
         if ((validCorners & (1u << uint(i))) == 0u) continue;
         vec3 delta = endpoints[i] - origin;
         float distance = length(delta);
         vec3 transfer = distance <= 0.002 ? vec3(1.0)
             : rtVisibility(origin, delta / distance, distance - 0.001);
-        float transmission = dot(transfer, vec3(0.2126, 0.7152, 0.0722));
-        links |= uint(round(clamp(transmission, 0.0, 1.0) * 15.0)) << uint(4 * i);
+        links |= uvec3(round(clamp(transfer, vec3(0.0), vec3(1.0)) * 15.0)) << uint(4 * i);
     }
-    rtProbeLinks[slot] = links;
-    uint adjacent = 0u;
+    rtProbeLinks[slot] = links.r;
+    bool chromatic = any(notEqual(links.gb, uvec2(links.r)));
+    if (chromatic) rtProbeGreenBlue[slot] = links.gb;
+    uint adjacent = chromatic ? 8u : 0u;
     for (int axis = 0; axis < 3; ++axis) {
         vec3 direction = vec3(0.0);
         direction[axis] = 1.0;
         RtHit hit;
-        if (rtFirstHit(origin, direction, 0.9999, hit) == RT_CLEAR)
+        if (rtSceneHit(origin, direction, 0.9999, true, hit) == RT_CLEAR)
             adjacent |= 1u << uint(axis);
     }
     rtProbeAdjacent[slot] = adjacent;

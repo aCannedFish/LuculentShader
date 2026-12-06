@@ -1,7 +1,7 @@
 #define WL_RAW_RASTER_READ
 #define RT_TRANS_GI_FRAGMENT
 #define SIMPLE_VARYING in
-/* RENDERTARGETS: 0,1,2,9,7 */
+/* RENDERTARGETS: 0,1,2,9,7,8,10 */
 layout(location=0) out vec4 fullOut0;
 layout(location=1) out vec4 fullOut1;
 layout(location=2) out vec4 fullOut2;
@@ -103,11 +103,20 @@ void writeRiver(vec4 texel, vec3 relative, vec3 face, float footprint, bool flow
     fullOut4 = vec4(scatter, 1.0);
 }
 
+#include "/lib/material/glass_raster.glsl"
+
 void main() {
+    glassOpticalDepth = vec4(0.0);
+    glassFront = vec4(0.0);
     bool flowing = abs(vEntityId.x - 106.0) < 0.5;
     bool water = abs(vEntityId.x - 100.0) < 0.5 || flowing;
     vec3 geometricNormal = safeNormalize(vNormalView, vec3(0.0, 1.0, 0.0));
     vec2 lmCoord = prepareLightmapCoord(vLightmapCoord);
+    int blockId = int(round(vEntityId.x));
+    if (glassBlock(blockId)) {
+        writeWindow(blockId, geometricNormal, lmCoord);
+        return;
+    }
     if (water) {
         vec3 relative = (gbufferModelViewInverse * vec4(vViewPos, 1.0)).xyz;
         vec3 dx = mat3(gbufferModelViewInverse) * dFdx(vViewPos);

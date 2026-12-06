@@ -18,7 +18,7 @@ flat in int gViewOccluder[];
 out vec2 vTexCoord;
 out vec4 vColor;
 out vec3 vShadowPosition;
-out float vCaster;
+flat out float vCaster;
 uniform sampler2D gtexture;
 uniform vec4 spriteBounds;
 uniform sampler2D gaux4;

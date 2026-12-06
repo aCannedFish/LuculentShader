@@ -5,26 +5,38 @@
 #include "/lib/rt/lights.glsl"
 #include "/lib/lighting/local_volume.glsl"
 
+#include "/lib/lighting/shadow_transmission_inputs.glsl"
+
 // Secondary surface lighting queries the same current native shadow graph.
-float rtSunVisibility(RtHit hit, vec3 position, sampler2D depths) {
+vec3 rtSunVisibility(RtHit hit, vec3 position, sampler2D depths) {
 #if SIMPLE_DIMENSION == 0
     vec3 normal = hit.normal;
     vec3 rel = position - fract(cameraPosition) + normal * 0.035;
     vec4 clip = shadowProjection * shadowModelView * vec4(rel, 1.0);
     vec3 uv = distortShadow(clip.xyz / clip.w) * 0.5 + 0.5;
-    if (any(lessThan(uv, vec3(0.0))) || any(greaterThan(uv, vec3(1.0)))) return 0.0;
+    if (any(lessThan(uv, vec3(0.0))) || any(greaterThan(uv, vec3(1.0)))) return vec3(0.0);
     ivec2 size = textureSize(depths, 0);
     vec2 coordinate = uv.xy * vec2(size) - 0.5;
     ivec2 base = ivec2(floor(coordinate));
     vec2 f = fract(coordinate);
-    vec4 visibility;
+    vec3 visibility[4];
+    float receiver = uv.z - 0.00025;
     for (int i = 0; i < 4; ++i) {
         ivec2 tap = clamp(base + ivec2(i & 1, i >> 1), ivec2(0), size - 1);
-        visibility[i] = step(uv.z - 0.00025, texelFetch(depths, tap, 0).r);
-    }
-    return mix(mix(visibility.x, visibility.y, f.x), mix(visibility.z, visibility.w, f.x), f.y);
+        visibility[i] = vec3(1.0);
+        if (receiver > texelFetch(depths, tap, 0).r) {
+            vec4 caster = texelFetch(shadowcolor0, tap, 0);
+            bool transparent = abs(caster.a - 0.5) < 0.125 && receiver <= texelFetch(shadowtex1, tap, 0).r;
+#if ENABLE_COLOURED_LIGHTING == 1
+            visibility[i] = transparent ? caster.rgb : vec3(0.0);
 #else
-    return 0.0;
+            visibility[i] = transparent ? vec3(dot(caster.rgb, vec3(0.2126, 0.7152, 0.0722))) : vec3(0.0);
+#endif
+        }
+    }
+    return mix(mix(visibility[0], visibility[1], f.x), mix(visibility[2], visibility[3], f.x), f.y);
+#else
+    return vec3(0.0);
 #endif
 }
 
@@ -32,7 +44,7 @@ vec3 rtSunlight(RtHit hit, vec3 position, sampler2D depths) {
 #if SIMPLE_DIMENSION == 0
     vec3 normal = hit.normal;
     vec3 dir = normalize(mat3(gbufferModelViewInverse) * shadowLightPosition);
-    float visible = rtSunVisibility(hit, position, depths);
+    vec3 visible = rtSunVisibility(hit, position, depths);
     // A probe can update on either side of the sun/moon shadow-map switch.
     // Fade each source through the horizon as in the primary lighting pass.
     float sunHeight = dot(normalize(sunPosition), normalize(upPosition));
@@ -106,7 +118,7 @@ vec3 rtMirrorLighting(vec3 start, vec3 ray, RtHit first, sampler2D depths, out v
         float cosine = max(dot(-ray, hit.normal), 0.0);
         float fresnel = 0.04 + 0.96 * pow(1.0 - cosine, 5.0);
         result += throughput * lit * fresnel;
-        throughput *= (1.0 - fresnel) * mix(vec3(1.0), sqrt(hit.albedo), 0.65);
+        throughput *= (1.0 - fresnel) * rtInterfaceTransfer(hit, ray);
         start = lastPoint + ray * 0.003;
         if (rtFirstHit(start, ray, 48.0, hit) != RT_HIT) return result + throughput * lit;
     }

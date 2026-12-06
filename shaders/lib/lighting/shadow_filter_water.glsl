@@ -3,8 +3,7 @@
 #define LIB_SHADOW_FILTER_GLSL
 
 // 透明几何在 shadowtex0，仅不透明几何在 shadowtex1；shadowcolor0 记录最近投影体类别。
-uniform sampler2D shadowtex1;
-uniform sampler2D shadowcolor0;
+#include "/lib/lighting/shadow_transmission_inputs.glsl"
 
 // 阴影纹素中心先做深度比较，再插值比较结果，供体积光与水体共享。
 float filteredShadowVisibility(sampler2D depthMap, vec2 uv, float receiver) {

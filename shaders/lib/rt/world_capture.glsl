@@ -117,8 +117,15 @@ void wlStoreTriangle(RtTriangle tri, vec3 lo, vec3 hi) {
         wlAddSurfaceReceivers(lo, hi, wlForwardReceiverBit);
         return;
     }
+    int glassId = rtGlassMaterial(tri.flags);
+    if (rtClearLightGlass(glassId)) {
+        // Clear dielectrics have unit lamp transfer. Their real triangles
+        // remain in the optical scene and on the forward receiver schedule.
+        wlAddSurfaceReceivers(lo, hi, wlForwardReceiverBit);
+        return;
+    }
     bool actor = (tri.flags & 1u) != 0u;
-    uint spriteState = actor ? 0u : wlSpriteState(tri);
+    uint spriteState = actor || glassId != 0 ? 0u : wlSpriteState(tri);
     if (wlStoreFace(tri, spriteState))
         return;
     // The geometry may be irregular while its complete native sprite is
@@ -144,7 +151,7 @@ void wlStoreTriangle(RtTriangle tri, vec3 lo, vec3 hi) {
     uint signature = wlHash(uint(vertex.x) ^ wlHash(uint(vertex.y)) ^ wlHash(uint(vertex.z) + 7u)) ^
                      wlHash(shape.x ^ wlHash(shape.y) ^ wlHash(shape.z)) ^ tri.uvA ^ tri.uvB ^
                      wlHash(tri.uvC) ^ tri.actorAlpha ^ tri.flags;
-    if (!actor) {
+    if (!actor && glassId == 0) {
         // UV and geometry can stay fixed while an animated hole or glass tint
         // changes. Re-evaluate cold or oversized sprites until proof exists.
         if (spriteState == 0u)

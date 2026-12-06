@@ -8,7 +8,8 @@ layout(location=3) out vec4 fullOut3;
 layout(location=4) out vec4 fullOut4;
 layout(location=5) out vec4 fullOut5;
 /* Supply the sky before translucent blending, and preserve opaque HDR for water. */
-/* RENDERTARGETS: 6,0,1,2,15 */
+layout(location=6) out vec4 glassFrontClear;
+/* RENDERTARGETS: 6,0,1,2,15,8,10 */
 uniform sampler2D colortex1;
 /* The entire uncovered background shares one atmosphere and celestial model. */
 #include "/lib/atmosphere/sky_background_deferred_surface.glsl"
@@ -115,6 +116,9 @@ float dampFilmSkyWeight(vec3 incident, vec3 normal, vec3 reflection) {
 }
 
 void main() {
+    // The terrain lighting inputs give way to the clear-glass optical layers.
+    fullOut5 = vec4(0.0);
+    glassFrontClear = vec4(0.0);
     vec2 uv = gl_FragCoord.xy / vec2(viewWidth, viewHeight);
     float depth = texture(depthtex0, uv).r;
     vec4 opaque = texture(colortex0, uv);

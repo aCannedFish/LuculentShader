@@ -20,7 +20,16 @@ layout(std430, binding = 1) buffer RtIrradiance {
     // Positive-axis native connections to the next world cell. These three
     // bits share the geometry epoch of the probe links for the owning cell.
     uint rtProbeAdjacent[131072];
+    // Only chromatic cells read these two extra nibble fields. The first
+    // channel and all previous published offsets keep their original layout.
+    uvec2 rtProbeGreenBlue[131072];
 };
+
+uvec3 rtReadProbeLinks(int cell) {
+    uint red = rtProbeLinks[cell];
+    if ((rtProbeAdjacent[cell] & 8u) == 0u) return uvec3(red);
+    return uvec3(red, rtProbeGreenBlue[cell]);
+}
 
 int rtProbeIndex(ivec3 key) {
     ivec3 p = key & (rtProbeCount - 1);

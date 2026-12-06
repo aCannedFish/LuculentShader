@@ -18,12 +18,15 @@ struct RtHit {
     vec3 albedo;
     vec4 light;
     bool glass;
+    int glassId;
 };
 
 // Test a two-sided native triangle. The geometric normal always faces the
 // incoming ray. Cutout terrain uses the original UVs and active resource pack.
-bool rtIntersect(uint id, vec3 origin, vec3 ray, float low, inout RtHit hit) {
+bool rtIntersect(uint id, vec3 origin, vec3 ray, float low, bool lightRay, inout RtHit hit) {
     RtTriangle tri = rtTriangles[id];
+    int glassId = rtGlassMaterial(tri.flags);
+    if (lightRay && rtClearLightGlass(glassId)) return false;
     vec3 p = cross(ray, tri.ac);
     float det = dot(tri.ab, p);
     if (abs(det) < 1e-7) return false;
@@ -36,7 +39,10 @@ bool rtIntersect(uint id, vec3 origin, vec3 ray, float low, inout RtHit hit) {
     float distance = dot(tri.ac, q) / det;
     if (distance < low || distance >= hit.distance) return false;
     vec4 colour = unpackUnorm4x8(tri.tint);
-    if ((tri.flags & 1u) != 0u) {
+    if (glassId != 0) {
+        hit.atlasUv = vec2(0.0);
+        colour = vec4(1.0); // Specular surface light is neutral; Beer carries the dye.
+    } else if ((tri.flags & 1u) != 0u) {
         ivec2 bit = clamp(ivec2(vec2(u, v) * 4.0), ivec2(0), ivec2(3));
         if ((tri.actorAlpha & (1u << uint(bit.x + 4 * bit.y))) == 0u) return false;
     } else {
@@ -52,6 +58,7 @@ bool rtIntersect(uint id, vec3 origin, vec3 ray, float low, inout RtHit hit) {
     hit.albedo = pow(max(colour.rgb, vec3(0.0)), vec3(2.2));
     hit.light = unpackUnorm4x8(tri.lighting);
     hit.glass = (tri.flags & 2u) != 0u;
+    hit.glassId = glassId;
     return true;
 }
 
@@ -59,7 +66,7 @@ bool rtIntersect(uint id, vec3 origin, vec3 ray, float low, inout RtHit hit) {
 // UV gradients. Native alpha and geometry remain those of the actual first hit.
 void rtFilterMirrorTexel(inout RtHit hit, vec3 ray, float footprint) {
     RtTriangle tri = rtTriangles[hit.triangle];
-    if ((tri.flags & 1u) != 0u) return;
+    if (hit.glassId != 0 || (tri.flags & 1u) != 0u) return;
     vec2 atlas = vec2(textureSize(rtBlockAtlas, 0));
     vec2 a = unpackUnorm2x16(tri.uvA) * atlas;
     vec2 db = unpackUnorm2x16(tri.uvB) * atlas - a;
@@ -81,7 +88,7 @@ void rtFilterMirrorTexel(inout RtHit hit, vec3 ray, float footprint) {
 
 // Two-block DDA visits bins in increasing distance. An incomplete list or a
 // ray leaving the capture box has a distinct result from a verified clear ray.
-int rtFirstHit(vec3 origin, vec3 ray, float limit, out RtHit hit) {
+int rtSceneHit(vec3 origin, vec3 ray, float limit, bool lightRay, out RtHit hit) {
     hit.distance = limit;
     if (rtFrame != uint(frameCounter) + 1u) return RT_INCOMPLETE;
     if ((rtOverflow & 2u) != 0u) return RT_INCOMPLETE;
@@ -116,7 +123,7 @@ int rtFirstHit(vec3 origin, vec3 ray, float limit, out RtHit hit) {
         bool found = false;
         for (int n = 0; link != 0u && n < rtBinLimit; ++n) {
             uvec2 node = rtLinks[link - 1u];
-            if (rtIntersect(node.y, origin, ray, low, hit)) found = true;
+            if (rtIntersect(node.y, origin, ray, low, lightRay, hit)) found = true;
             link = node.x;
         }
         if (link != 0u) return RT_INCOMPLETE;
@@ -132,15 +139,46 @@ int rtFirstHit(vec3 origin, vec3 ray, float limit, out RtHit hit) {
 
 // Follow transparent intersections on the same ray until the light, an opaque
 // surface, or a known cache limit is reached. tint is applied per interface.
+int rtFirstHit(vec3 origin, vec3 ray, float limit, out RtHit hit) {
+    return rtSceneHit(origin, ray, limit, false, hit);
+}
+
+// Probe directions collect diffuse bounce at the first real receiver behind
+// dielectrics. A light-blocking tinted block terminates transport at its face.
+int rtProbeTransportHit(vec3 start, vec3 ray, float limit, out RtHit hit, out vec3 transfer) {
+    transfer = vec3(1.0);
+    float travelled = 0.0;
+    for (int layer = 0; layer < 8; ++layer) {
+        int state = rtSceneHit(start + ray * travelled, ray, limit - travelled, true, hit);
+        if (state != RT_HIT) return state;
+        travelled += hit.distance;
+        if (hit.glassId == 0 || glassBlocksLight(hit.glassId)) {
+            if (glassBlocksLight(hit.glassId)) transfer = vec3(0.0);
+            hit.distance = travelled;
+            return RT_HIT;
+        }
+        transfer *= rtGlassTransfer(hit.glassId, dot(ray, hit.normal));
+        travelled += 0.002;
+        if (travelled >= limit) return RT_CLEAR;
+    }
+    return RT_INCOMPLETE;
+}
+
+// Transmission is independent of the material's reflection colour.
+vec3 rtInterfaceTransfer(RtHit hit, vec3 ray) {
+    if (hit.glassId != 0) return rtGlassTransfer(hit.glassId, dot(ray, hit.normal));
+    return mix(vec3(1.0), sqrt(hit.albedo), 0.65);
+}
+
 vec3 rtVisibility(vec3 origin, vec3 direction, float distance) {
     vec3 throughput = vec3(1.0);
     for (int layer = 0; layer < 8; ++layer) {
         if (distance <= 0.002) return throughput;
         RtHit hit;
-        int state = rtFirstHit(origin, direction, distance, hit);
+        int state = rtSceneHit(origin, direction, distance, true, hit);
         if (state == RT_CLEAR) return throughput;
-        if (state != RT_HIT || !hit.glass) return vec3(0.0);
-        throughput *= mix(vec3(1.0), sqrt(hit.albedo), 0.65);
+        if (state != RT_HIT || !hit.glass || glassBlocksLight(hit.glassId)) return vec3(0.0);
+        throughput *= rtInterfaceTransfer(hit, direction);
         float travel = hit.distance + 0.002;
         origin += direction * travel;
         distance -= travel;

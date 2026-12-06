@@ -82,12 +82,13 @@ void traceProbeDirection(ivec3 key, int lane) {
     float radius = sqrt(1.0 - y * y);
     vec3 ray = vec3(radius * cos(phi), y, radius * sin(phi));
     RtHit hit;
-    int state = rtFirstHit(rayOrigin, ray, 20.0, hit);
+    vec3 transfer;
+    int state = rtProbeTransportHit(rayOrigin, ray, 20.0, hit, transfer);
     vec4 sampleValue = vec4(0.0, 0.0, 0.0, 20.0);
     if (state == RT_HIT) {
         vec3 position = rayOrigin + ray * hit.distance;
         hit.light.z = 0.0;
-        sampleValue.rgb = rtOutgoing(hit, position, rtSunlight(hit, position, shadowtex0)) * GI_REFLECTANCE;
+        sampleValue.rgb = transfer * rtOutgoing(hit, position, rtSunlight(hit, position, shadowtex0)) * GI_REFLECTANCE;
         sampleValue.a = hit.distance;
     }
     directions[lane] = ray;

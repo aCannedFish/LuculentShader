@@ -173,7 +173,7 @@ vec3 riverTraceScene(sampler2D scene, vec3 origin, vec3 ray, float exposure, boo
         float grazing = 1.0 - clamp(dot(-worldRay,hit.normal),0.0,1.0);
         float fresnel = 0.04 + 0.96 * grazing*grazing*grazing*grazing*grazing;
         sum += through * fresnel * radiance;
-        through *= (1.0 - fresnel) * mix(vec3(1.0),sqrt(hit.albedo),0.65);
+        through *= (1.0 - fresnel) * rtInterfaceTransfer(hit, worldRay);
     }
     ivec2 pixel;
     float remaining;
@@ -182,6 +182,12 @@ vec3 riverTraceScene(sampler2D scene, vec3 origin, vec3 ray, float exposure, boo
         return sum + through * (inWater ? riverVolume(colour,scatter,remaining) : colour);
     }
     if (inWater) return sum + through * riverVolume(vec3(0.0),scatter,512.0);
-    return sum + through * waterEnvironment(viewToAbsoluteWorld(origin),worldRay,exposure,isEyeInWater == 1);
+    bool celestial = isEyeInWater == 1;
+#ifdef GLASS_REFLECTION_PASS
+    // Polished glass sees the solar and lunar discs directly when its
+    // reflected ray leaves the scene. Native foreground hits already returned.
+    celestial = true;
+#endif
+    return sum + through * waterEnvironment(viewToAbsoluteWorld(origin),worldRay,exposure,celestial);
 }
 #endif

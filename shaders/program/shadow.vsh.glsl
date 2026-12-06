@@ -1,4 +1,5 @@
 #define WL_RAW_SHADOW_WRITE
+#include "/lib/material/glass.glsl"
 // Pass native caster attributes to the RT scene capture and shadow rasterizer.
 #define vTexCoord gTexCoord
 #define vColor gColor
@@ -171,8 +172,11 @@ void main() {
     vec2 legacyEntity = vec2(alias, mc_Entity.y);
     // 1. 世界空间 -> 太阳的裁剪空间
     vec3 position = vec4(vaPosition + nativeModelOffset(), 1.0).xyz;
-    vCaster = abs(legacyEntity.x - 101.0) < 0.5 || abs(legacyEntity.x - 102.0) < 0.5 ? 1.0
-            : abs(legacyEntity.x - 110.0) < 0.5 ? 2.0
+    int nativeMaterial = int(round(mc_Entity.x));
+    // A real glass face carries its block ID into both the triangle capture
+    // and the shadow-map draw. All other casters retain their category tag.
+    vCaster = glassBlock(nativeMaterial) ? float(nativeMaterial)
+            : abs(legacyEntity.x - 101.0) < 0.5 || abs(legacyEntity.x - 102.0) < 0.5 ? 1.0
             : abs(legacyEntity.x - 100.0) < 0.5 ? 3.0
             : hasFoliageWind(legacyEntity.x) ? 4.0 : 0.0;
     if (hasFoliageWind(legacyEntity.x)) {

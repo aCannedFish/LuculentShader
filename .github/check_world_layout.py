@@ -5,8 +5,8 @@ from pathlib import Path
 import re
 
 # Scalar/vector entries in these arrays have their natural std430 alignment.
-width = {"uint":1,"int":1,"uvec2":2,"uvec4":4,"RtTriangle":16}
-alignment = width | {"RtTriangle":4}
+width = {"uint":1,"int":1,"uvec2":2,"uvec4":4,"ivec4":4,"RtTriangle":16,"RtProbe":40}
+alignment = width | {"RtTriangle":4,"RtProbe":4}
 
 
 def layout(text,name):
@@ -97,6 +97,12 @@ def verify(root):
     cache=(rt/"world_cache.glsl").read_text(encoding="utf8")
     geometry=(rt/"world_geometry.glsl").read_text(encoding="utf8")
     properties=(root/"shaders.properties").read_text(encoding="utf8")
+    probes = (rt / "probes.glsl").read_text(encoding="utf8")
+    # A probe is one ivec4 key, six vec4 energy lobes and three vec4 moments.
+    # Keep the element stride as well as the appended colour banks in the check.
+    assert re.search(r"struct RtProbe\s*\{\s*ivec4 key;\s*vec4 energy\[6\];\s*vec4 moments\[3\];\s*\};", probes)
+    _, probe_words = layout(probes, "RtIrradiance")
+    assert int(re.search(r"(?m)^bufferObject\.1=(\d+)$", properties)[1]) == probe_words * 4
     lookup,index_words=layout(index,"WorldLightIndex")
     result,cache_words=layout(cache,"WorldLightCache")
     bins,geometry_words=layout(geometry,"WorldLightGeometry")

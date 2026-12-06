@@ -21,4 +21,13 @@ vec3 riverVolume(vec3 incoming, vec3 scatter, float path) {
     vec3 albedo = riverScatteringCoefficient() / max(extinction, vec3(0.00001));
     return incoming * transmission + scatter * albedo * (1.0 - transmission);
 }
+// A falling sheet has air behind its native fluid cell. Bound its optical
+// thickness by the first cell exit rather than fogging an entire valley.
+float riverSheetDistance(vec3 position, vec3 ray) {
+    vec3 start = fract(position + ray * 0.001);
+    vec3 remaining = mix(start, 1.0 - start, step(vec3(0.0), ray));
+    vec3 travel = remaining / max(abs(ray), vec3(0.000001));
+    return min(min(travel.x, travel.y), travel.z) + 0.001;
+}
+
 #endif

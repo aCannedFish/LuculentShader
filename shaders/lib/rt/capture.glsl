@@ -50,7 +50,14 @@ void rtCaptureTriangle() {
     if (isOpaqueTerrainStage()) tint.a = 1.0;
     vec2 levels = (gCasterLight[0] + gCasterLight[1] + gCasterLight[2]) / 3.0;
     bool actor = isActorStage();
-    tri.flags = (uint(fluid) << 2u) | uint(actor) | (uint(abs(gCaster[0] - 2.0) < 0.1) << 1u);
+    int glassId = int(round(gCaster[0]));
+    bool dielectric = !actor && glassBlock(glassId);
+    tri.flags = (uint(fluid) << 2u) | uint(actor)
+              | (uint(dielectric || abs(gCaster[0] - 2.0) < 0.1) << 1u);
+    if (dielectric) {
+        tri.flags |= uint(glassId) << 8u;
+        tint = vec4(glassTransmittance(glassId), 1.0);
+    }
     // Non-opaque forward receivers keep the early world-light field.
     if (isTranslucentTerrainStage()) tri.flags |= 16u;
     tri.actorAlpha = actor ? 0u : gEmitterCell[0];

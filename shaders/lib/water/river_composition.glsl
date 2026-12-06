@@ -43,15 +43,6 @@ vec3 riverNormal(vec2 packedNormal) {
     return normalize(n);
 }
 
-// A falling sheet has air behind its native fluid cell. Bound its optical
-// thickness by the first cell exit rather than fogging an entire valley.
-float riverSheetDistance(vec3 position, vec3 ray) {
-    vec3 start = fract(position + ray * 0.001);
-    vec3 remaining = mix(start, 1.0 - start, step(vec3(0.0), ray));
-    vec3 travel = remaining / max(abs(ray), vec3(0.000001));
-    return min(min(travel.x, travel.y), travel.z) + 0.001;
-}
-
 // Solar focusing changes irradiance on the actual bottom. The determinant of
 // the wave-slope mapping gives relative flux; filtering bounds unresolved folds.
 float riverCaustic(vec3 receiver, float depth, float footprint, float sunlight) {

@@ -1,4 +1,5 @@
 #define SIMPLE_VARYING in
+#include "/lib/material/glass.glsl"
 layout(location=0) out vec4 fullOut0;
 
 /* 日月阴影深度阶段。按贴图 alpha 拒绝镂空部分，避免树叶和植物被当作完整实心面。
@@ -30,7 +31,7 @@ uniform sampler2D gtexture;
 SIMPLE_VARYING vec2 vTexCoord;
 SIMPLE_VARYING vec4 vColor;
 SIMPLE_VARYING vec3 vShadowPosition;
-SIMPLE_VARYING float vCaster;
+flat in float vCaster;
 
 
 void main() {
@@ -55,6 +56,24 @@ void main() {
         vertexColour += colourDx * screenOffset.x + colourDy * screenOffset.y;
         gl_FragDepth = clamp((vShadowPosition.z - dot(plane.xy, offset) / plane.z) * 0.5 + 0.5, 0.0, 1.0);
     }
+    // An unpigmented interface has unit material transmission. Leave its
+    // shadow texel available to the next tinted pane or solid occluder.
+    // The geometry shader already captured the complete interface for RT.
+    int nativeMaterial = int(round(vCaster));
+    if (glassBlock(nativeMaterial)) {
+        if (glassBlocksLight(nativeMaterial)) {
+            fullOut0 = vec4(0.0, 0.0, 0.0, 1.0);
+        } else if (glassDyeIndex(nativeMaterial) >= 0) {
+            // Shadow depth represents one layer. Convert the NDC face plane
+            // back to a light-view normal before evaluating its optical path.
+            vec3 face = plane * vec3(shadowProjection[0][0], shadowProjection[1][1], shadowProjection[2][2]);
+            float cosine = abs(face.z) / max(length(face), 1e-20);
+            fullOut0 = vec4(pow(glassUnitTransmission(nativeMaterial), vec3(glassPathFactor(cosine))), 0.5);
+        } else {
+            discard;
+        }
+        return;
+    }
     vec4 albedo = textureGrad(gtexture, uv, uvDx, uvDy) * vertexColour;
     if (albedo.a < alphaTestRef) discard;
 
@@ -64,12 +83,6 @@ void main() {
         caster = vec4(albedo.rgb, 0.25);
     } else if (vCaster > 2.5) {
         caster = vec4(0.0, 0.0, 0.0, 0.5);
-    } else if (vCaster > 1.5) {
-        // 与 Mod 的玻璃吸收同一经验式：饱和色调透射对应色光，浅色接近无色。
-        float peak = max(max(albedo.r, albedo.g), albedo.b);
-        vec3 hue = albedo.rgb / max(peak, 0.001);
-        vec3 tint = (0.35 + 0.60 * peak) * (0.12 + 0.88 * pow(hue, vec3(1.5)));
-        caster = vec4(clamp(tint, 0.0, 1.0), 0.5);
     } else if (vCaster > 0.5) {
         caster = vec4(albedo.rgb, 0.75);
     }

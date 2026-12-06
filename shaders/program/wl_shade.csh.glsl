@@ -30,6 +30,15 @@ bool wlHit(RtTriangle tri, uint emitter, vec3 start, vec3 ray, float low, inout 
     float d = dot(tri.ac, q) / det;
     if (d < low || d >= high)
         return false;
+    int glassId = rtGlassMaterial(tri.flags);
+    if (glassId != 0) {
+        // The native triangle bounds its support, including an entirely
+        // clear atlas texel. Oblique transmission uses the angle in glass.
+        high = d;
+        vec3 normal = normalize(cross(tri.ab, tri.ac));
+        attenuation = glassBlocksLight(glassId) ? vec3(0.0) : rtGlassTransfer(glassId, dot(ray, normal));
+        return true;
+    }
     if ((tri.flags & 8u) != 0u) {
         high = d;
         attenuation = vec3(0.0);

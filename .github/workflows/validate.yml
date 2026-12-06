@@ -103,7 +103,7 @@ jobs:
               for name, letters in suffixes_by_program.items():
                   required = [chr(code) for code in range(ord('a'), ord(max(letters)) + 1)]
                   assert sorted(letters) == required, f'Iris cannot load {directory.name}/{name}: {letters}'
-          assert len(stages) == 273, 'Unexpected entry-point set'
+          assert len(stages) == 279, 'Unexpected entry-point set'
           formats = 'R8 R16 R16F R32F RG8 RG16 RG16F RG32F RGB8 RGB16 RGB16F RGB32F RGBA8 RGBA16 RGBA16F RGBA32F R11F_G11F_B10F'.split()
           suffixes = {'.vsh': 'vert', '.fsh': 'frag', '.csh': 'comp', '.gsh': 'geom'}
           with tempfile.TemporaryDirectory() as temporary:

@@ -8,6 +8,20 @@ const int rtBinCount = 16384;
 const uint rtTriangleLimit = 98304u;
 const uint rtLinkLimit = 393216u;
 
+#include "/lib/material/glass.glsl"
+
+// The upper byte retains the native glass family and dye independently of
+// the atlas. Actor, fluid and compact-face bookkeeping stays in the low bits.
+int rtGlassMaterial(uint flags) {
+    return int((flags >> 8u) & 255u);
+}
+bool rtClearLightGlass(int id) {
+    return id == 110 || id == 112;
+}
+vec3 rtGlassTransfer(int id, float cosine) {
+    return pow(glassTransmittance(id), vec3(glassPathFactor(cosine)));
+}
+
 struct RtTriangle {
     vec3 a;
     uint uvA;
