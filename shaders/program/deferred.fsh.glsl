@@ -1,3 +1,4 @@
+#define LUCULENT_SURFACE_SHADOW_READER
 #define WL_RAW_RASTER_READ
 #define SIMPLE_VARYING in
 layout(location=0) out vec4 fullOut0;
@@ -49,7 +50,13 @@ void main() {
         if (gl_FragCoord.x >= size.x && gl_FragCoord.x < size.x * 2.0
             && gl_FragCoord.y < size.y && isEyeInWater == 0) {
             vec2 uv = (gl_FragCoord.xy - vec2(size.x, 0.0)) / size;
+#if SIMPLE_DIMENSION == 0
+            ivec2 cell = ivec2(gl_FragCoord.xy) - ivec2(int(size.x), 0);
+            shadow = surfaceCloudFieldTexel(cell);
+            if (shadow < 0.0) shadow = buildAirCloudShadow(uv, skySunDirection());
+#else
             shadow = buildAirCloudShadow(uv, skySunDirection());
+#endif
         }
         fullOut0 = vec4(0.0, 0.0, 0.0, shadow);
         return;

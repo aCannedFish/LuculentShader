@@ -2,13 +2,7 @@
 #ifndef LIB_AIR_SHADOW_GLSL
 #define LIB_AIR_SHADOW_GLSL
 
-const float AIR_SHADOW_EXTENT = 256.0;
-
-vec2 airShadowOrigin() {
-    vec2 size = max(floor(vec2(viewWidth, viewHeight) * 0.125), vec2(1.0));
-    vec2 cell = vec2(2.0 * AIR_SHADOW_EXTENT) / size;
-    return floor(cameraPosition.xz / cell) * cell;
-}
+#include "/lib/lighting/cloud_shadow_grid.glsl"
 
 // 从固定缓存平面求球壳交点，避免几何终点或像素深度重排采样位置。
 float buildAirCloudShadow(vec2 coordinate, vec3 sun) {

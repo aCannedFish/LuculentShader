@@ -1,3 +1,4 @@
+#define LUCULENT_SURFACE_SHADOW_READER
 #define WL_RAW_RASTER_READ
 #define SIMPLE_VARYING in
 layout(location=0) out vec4 fullOut0;

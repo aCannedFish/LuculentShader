@@ -1,3 +1,4 @@
+#define LUCULENT_SURFACE_SHADOW_READER
 // Fragment output for forward.
 #ifndef LIB_FRAGMENT_OUTPUT_GLSL
 #define LIB_FRAGMENT_OUTPUT_GLSL

@@ -146,8 +146,12 @@ float cloudProjectedShadowDirect(vec3 world, vec3 lightDirection) {
 #endif
 }
 
+#if SIMPLE_DIMENSION == 0 && defined(LUCULENT_SURFACE_SHADOW_READER)
+#include "/lib/lighting/surface_cloud_field.glsl"
+#else
 float cloudProjectedShadow(vec3 world, vec3 lightDirection) {
     return cloudProjectedShadowDirect(world, lightDirection);
 }
+#endif
 
 #endif
