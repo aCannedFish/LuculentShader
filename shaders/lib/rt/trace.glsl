@@ -25,8 +25,12 @@ struct RtHit {
 // incoming ray. Cutout terrain uses the original UVs and active resource pack.
 bool rtIntersect(uint id, vec3 origin, vec3 ray, float low, bool lightRay, inout RtHit hit) {
     RtTriangle tri = rtTriangles[id];
+#ifdef RT_GI_SCALAR_ONLY
+    const int glassId = 0;
+#else
     int glassId = rtGlassMaterial(tri.flags);
     if (lightRay && rtClearLightGlass(glassId)) return false;
+#endif
     vec3 p = cross(ray, tri.ac);
     float det = dot(tri.ab, p);
     if (abs(det) < 1e-7) return false;
@@ -171,6 +175,12 @@ vec3 rtInterfaceTransfer(RtHit hit, vec3 ray) {
 }
 
 vec3 rtVisibility(vec3 origin, vec3 direction, float distance) {
+#ifdef RT_GI_SCALAR_ONLY
+    // The dispatch guard already certifies there are no optical glass faces.
+    if (distance <= 0.002) return vec3(1.0);
+    RtHit unused;
+    return rtSceneHit(origin, direction, distance, false, unused) == RT_CLEAR ? vec3(1.0) : vec3(0.0);
+#else
     vec3 throughput = vec3(1.0);
     for (int layer = 0; layer < 8; ++layer) {
         if (distance <= 0.002) return throughput;
@@ -184,5 +194,6 @@ vec3 rtVisibility(vec3 origin, vec3 direction, float distance) {
         distance -= travel;
     }
     return vec3(0.0);
+#endif
 }
 #endif

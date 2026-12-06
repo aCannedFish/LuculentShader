@@ -2,6 +2,7 @@
 #include "/lib/uniforms.glsl"
 #include "/lib/rt/scene.glsl"
 #include "/lib/rt/lights.glsl"
+#include "/lib/rt/probes.glsl"
 layout(local_size_x = 128) in;
 const ivec3 workGroups = ivec3(128, 1, 1);
 
@@ -21,6 +22,7 @@ void main() {
         rtTriangleCount = 0u;
         rtLinkCount = 0u;
         rtOverflow = 0u;
+        rtTransportFrame[0].x = 0u;
         rtNativePeak = 0u;
         rtMaterialPeak = 0u;
         rtLitVertices = 0u;

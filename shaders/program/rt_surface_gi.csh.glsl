@@ -18,6 +18,12 @@ layout(rgba16f) uniform writeonly image2D rtTerrainIndirectImage;
 
 void main() {
 #if GI_QUALITY > 0 && DEBUG_VIEW == 0
+    bool colourFrame = rtTransportFrame[0].x == uint(frameCounter) + 1u;
+#ifdef RT_GI_SCALAR_ONLY
+    if (colourFrame) return;
+#else
+    if (!colourFrame) return;
+#endif
     ivec2 pixel = ivec2(gl_GlobalInvocationID.xy);
     if (any(greaterThanEqual(pixel, imageSize(rtTerrainIndirectImage)))) return;
     float depth = texelFetch(depthtex2, pixel, 0).r;

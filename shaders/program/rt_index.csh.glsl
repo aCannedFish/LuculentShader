@@ -2,6 +2,7 @@
 #include "/lib/uniforms.glsl"
 #include "/lib/rt/scene.glsl"
 #include "/lib/rt/lights.glsl"
+#include "/lib/rt/probes.glsl"
 #include "/lib/rt/dirty.glsl"
 layout(local_size_x = 128) in;
 const ivec3 workGroups = ivec3(768, 1, 1);
@@ -12,6 +13,8 @@ void main() {
     uint id = gl_GlobalInvocationID.x;
     if (id >= min(rtTriangleCount, rtTriangleLimit)) return;
     RtTriangle tri = rtTriangles[id];
+    if ((tri.flags & 2u) != 0u)
+        atomicExchange(rtTransportFrame[0].x, uint(frameCounter) + 1u);
     ivec3 cameraBlock = ivec3(floor(cameraPosition));
     ivec3 tile = (cameraBlock + ivec3(floor(tri.a + (tri.ab + tri.ac) / 3.0))) >> 2;
     ivec3 fixedVertex = cameraBlock * 32 + ivec3(round(tri.a * 32.0));

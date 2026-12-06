@@ -23,6 +23,9 @@ layout(std430, binding = 1) buffer RtIrradiance {
     // Only chromatic cells read these two extra nibble fields. The first
     // channel and all previous published offsets keep their original layout.
     uvec2 rtProbeGreenBlue[131072];
+    // A matching stamp selects the colour-capable terrain kernel this frame.
+    // Published by actual glass capture or by retained chromatic probe links.
+    uvec4 rtTransportFrame[1];
 };
 
 uvec3 rtReadProbeLinks(int cell) {

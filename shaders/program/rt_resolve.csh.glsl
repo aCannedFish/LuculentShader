@@ -11,6 +11,7 @@ const uint clearLinks = 1u;
 const uint traceLinks = 2u;
 shared uint linkAction;
 shared uint validCorners;
+shared uint hasColour;
 shared uint unoccludedLinks;
 shared vec3 endpoints[8];
 
@@ -81,13 +82,22 @@ void main() {
             linkAction = valid == 0u || rtEmptyLinkBounds(low, high) ? clearLinks : traceLinks;
             rtLinkSignatures[group] = signature;
         }
+        hasColour = 0u;
         rtLinkGroups[group] = ivec4(base, stamp);
         validCorners = valid;
         unoccludedLinks = clearMask;
     }
     barrier();
-    if (linkAction == reuseLinks) return;
     int slot = rtProbeLinkIndex(cell);
+    if (linkAction == reuseLinks) {
+        // A moving or partially rebuilt capture can stop seeing glass while
+        // a still-valid group retains its previously measured coloured links.
+        if ((rtProbeAdjacent[slot] & 8u) != 0u) atomicOr(hasColour, 1u);
+        barrier();
+        if (gl_LocalInvocationIndex == 0u && hasColour != 0u)
+            atomicExchange(rtTransportFrame[0].x, uint(frameCounter) + 1u);
+        return;
+    }
     if (linkAction == clearLinks) {
         rtProbeLinks[slot] = unoccludedLinks;
         rtProbeAdjacent[slot] = validCorners != 0u ? 7u : 0u;
@@ -115,5 +125,9 @@ void main() {
             adjacent |= 1u << uint(axis);
     }
     rtProbeAdjacent[slot] = adjacent;
+    if (chromatic) atomicOr(hasColour, 1u);
+    barrier();
+    if (gl_LocalInvocationIndex == 0u && hasColour != 0u)
+        atomicExchange(rtTransportFrame[0].x, uint(frameCounter) + 1u);
 #endif
 }

@@ -28,9 +28,20 @@ vec3 giSurfaceIrradiance(vec3 viewPosition, vec3 normalView) {
 
 // A tap describes the eight probe links from one actually captured air-cell
 // centre. Different groups can contain the same world probe at a different bit.
+#ifdef RT_GI_SCALAR_ONLY
+#define RtLinkBits uint
+#define RtChannels float
+#define RtWeighted vec2
+#define rtSurfaceLinkWords(cell) rtProbeLinks[(cell)]
+#else
+#define RtLinkBits uvec3
+#define RtChannels vec3
+#define RtWeighted vec4
+#define rtSurfaceLinkWords(cell) rtReadProbeLinks(cell)
+#endif
 struct RtSurfaceTap {
     ivec3 base;
-    uvec3 links;
+    RtLinkBits links;
     float weight;
 };
 
@@ -67,7 +78,7 @@ bool rtDirectTap(vec3 point, ivec3 cell, ivec3 cameraCell) {
 }
 
 void rtGatherSurfaceTaps(vec3 point, ivec3 cameraCell, vec3 geometryNormal,
-                         ivec3 base, uvec3 links, bool forceCheck,
+                         ivec3 base, RtLinkBits links, bool forceCheck,
                          out RtSurfaceTap taps[4], out bool identical) {
     vec3 magnitude = abs(geometryNormal);
     int axis = magnitude.x >= max(magnitude.y, magnitude.z) ? 0 : (magnitude.y >= magnitude.z ? 1 : 2);
@@ -87,11 +98,11 @@ void rtGatherSurfaceTaps(vec3 point, ivec3 cameraCell, vec3 geometryNormal,
         vec2 weight = mix(1.0 - f, f, selection);
         ivec3 group = rtProbeBase(cell);
         bool ready = rtSameLinkGroup(group);
-        uvec3 measured = ready ? rtReadProbeLinks(rtProbeLinkIndex(cell)) : uvec3(0u);
+        RtLinkBits measured = ready ? rtSurfaceLinkWords(rtProbeLinkIndex(cell)) : RtLinkBits(0u);
         taps[i] = RtSurfaceTap(group, measured, ready ? weight.x * weight.y : 0.0);
         cells[i] = cell;
-        bool commonValue = all(equal(measured, uvec3(0u))) || all(equal(measured, uvec3(0xffffffffu)));
-        if (taps[i].weight > 0.0 && (any(notEqual(measured, links)) || (!commonValue && any(notEqual(group, base)))))
+        bool commonValue = measured == RtLinkBits(0u) || measured == RtLinkBits(0xffffffffu);
+        if (taps[i].weight > 0.0 && (measured != links || (!commonValue && any(notEqual(group, base)))))
             identical = false;
     }
     if (identical) return;
@@ -110,19 +121,19 @@ void rtGatherSurfaceTaps(vec3 point, ivec3 cameraCell, vec3 geometryNormal,
     }
 }
 
-vec4 rtInterpolatedLink(RtSurfaceTap taps[4], ivec3 key) {
-    vec3 contribution = vec3(0.0);
+RtWeighted rtInterpolatedLink(RtSurfaceTap taps[4], ivec3 key) {
+    RtChannels contribution = RtChannels(0.0);
     float total = 0.0;
     for (int i = 0; i < 4; ++i) {
         if (taps[i].weight <= 0.0) continue;
         ivec3 entry = key - taps[i].base;
         if (any(lessThan(entry, ivec3(0))) || any(greaterThan(entry, ivec3(1)))) continue;
         uint bit = uint(entry.x + 2 * entry.y + 4 * entry.z);
-        vec3 value = vec3((taps[i].links >> (4u * bit)) & 15u) / 15.0;
+        RtChannels value = RtChannels((taps[i].links >> (4u * bit)) & 15u) / 15.0;
         contribution += taps[i].weight * value;
         total += taps[i].weight;
     }
-    return vec4(contribution / max(total, 0.00001), total);
+    return RtWeighted(contribution / max(total, 0.00001), total);
 }
 
 float rtGiCoverage(vec3 relative, ivec3 cameraCell) {
@@ -151,7 +162,7 @@ vec3 rtGiAtReceiver(vec3 viewPosition, vec3 normal, vec3 receiverNormal) {
 
     ivec3 base = rtProbeBase(cell);
     if (!rtSameLinkGroup(base)) RT_GI_EMPTY;
-    uvec3 links = rtReadProbeLinks(rtProbeLinkIndex(cell));
+    RtLinkBits links = rtSurfaceLinkWords(rtProbeLinkIndex(cell));
     ivec3 nativeCell = cell - lpvOrigin(cameraPosition);
     bool traceFromSurface = false;
     if (lpvVoxel(nativeCell) != 0u && !lpvFullCubeGeometry(nativeCell)) {
@@ -164,7 +175,7 @@ vec3 rtGiAtReceiver(vec3 viewPosition, vec3 normal, vec3 receiverNormal) {
     RtSurfaceTap taps[4];
     bool identical;
     rtGatherSurfaceTaps(relative, cameraCell, receiverNormal, base, links, traceFromSurface, taps, identical);
-    if (all(equal(links, uvec3(0u))) && identical) RT_GI_EMPTY;
+    if (links == RtLinkBits(0u) && identical) RT_GI_EMPTY;
     vec3 f = (vec3(cameraCell - (base * 4 + 2)) + relative) * 0.25;
 #ifndef RT_TRANS_GI_VERTEX_GATHER
     vec3 energy = vec3(0.0);
@@ -176,9 +187,14 @@ vec3 rtGiAtReceiver(vec3 viewPosition, vec3 normal, vec3 receiverNormal) {
         int slot = rtProbeIndex(key);
         vec3 transfer = vec3((links >> uint(4 * i)) & 15u) / 15.0;
         if (!identical) {
-            vec4 filtered = rtInterpolatedLink(taps, key);
+            RtWeighted filtered = rtInterpolatedLink(taps, key);
+#ifdef RT_GI_SCALAR_ONLY
+            transfer = vec3(filtered.x);
+            float confidence = smoothstep(0.0, 0.25, filtered.y);
+#else
             transfer = filtered.rgb;
             float confidence = smoothstep(0.0, 0.25, filtered.a);
+#endif
             // A thin native model can isolate a fragment from every tap.
             // Continue with its own native ray as the last taps disappear.
             if (confidence < 1.0) {
