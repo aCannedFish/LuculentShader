@@ -57,6 +57,49 @@ bool riverVisibleHit(vec3 point, vec3 viewNormal, out ivec2 pixel) {
     return dot(axis, viewNormal) > 0.999 && abs(dot(axis, measured - point)) < max(0.003, -point.z * 0.00022);
 }
 
+#ifdef WATER_REFLECTION_PASS
+// Integrate the finite footprint of a water reflection in native HDR.
+// Only texels on the verified receiver plane may contribute. A foreground
+// hand, unrelated bank or sky texel cannot spread its colour into this hit.
+vec3 riverFilteredReceiver(sampler2D scene, vec3 point, vec3 origin, vec3 ray, ivec2 centre) {
+    vec2 size = vec2(textureSize(depthtex2, 0));
+    vec4 original = texelFetch(scene, centre, 0);
+    vec3 normal = riverFaceNormal(original.a);
+    if (dot(normal, normal) < 0.5) return original.rgb;
+    vec2 projected = riverProject(point, size);
+    float angleRatio = abs(dot(normalize(point), normal)) / max(abs(dot(ray, normal)), 0.05);
+    float spread = float(RT_OPTICS_STRIDE) * (length(origin) + length(point - origin))
+                 / max(-point.z, near) * sqrt(angleRatio);
+    // A one-pixel box is bilinear at a subpixel hit. The Low grid can cover
+    // up to three native pixels per axis; no additional render target is needed.
+    float width = clamp(spread, 1.0, 3.0);
+    vec2 lo = projected - 0.5 * width;
+    vec2 hi = projected + 0.5 * width;
+    ivec2 base = ivec2(floor(lo));
+    float tolerance = max(0.003, -point.z * 0.00022);
+    vec3 total = vec3(0.0);
+    float covered = 0.0;
+    for (int y=0; y<4; ++y) {
+        for (int x=0; x<4; ++x) {
+            ivec2 pixel = base + ivec2(x,y);
+            vec2 cell = vec2(pixel);
+            vec2 span = max(min(hi, cell + 1.0) - max(lo,cell), vec2(0.0));
+            float weight = span.x * span.y;
+            if (weight <= 0.0 || any(lessThan(pixel,ivec2(0))) || any(greaterThanEqual(pixel,ivec2(size)))) continue;
+            vec4 sampleValue = texelFetch(scene, pixel, 0);
+            if (int(fract(sampleValue.a) * 16.0) != int(fract(original.a) * 16.0) || sampleValue.a >= 2.5) continue;
+            float depth = texelFetch(depthtex2,pixel,0).r;
+            if (depth >= 0.999999) continue;
+            vec3 samplePoint = screenToView((cell + 0.5)/size, depth);
+            weight *= 1.0 - smoothstep(tolerance, 2.0*tolerance, abs(dot(samplePoint - point, normal)));
+            total += weight * sampleValue.rgb;
+            covered += weight;
+        }
+    }
+    return covered > 0.00001 ? total / covered : original.rgb;
+}
+#endif
+
 // At a raster pixel, intersect its real plane with the ray and verify that
 // the solution projects back inside the very same texel. For unlabelled
 // surfaces require a subpixel point match instead of extending a plane.
@@ -111,6 +154,42 @@ bool riverScreenHit(vec3 start, vec3 ray, out ivec2 pixel, out float distance) {
     float z0 = 1.0 / -start.z;
     float slope = (1.0 / -end.z - z0) / extent;
     float cursor = 0.0;
+#ifdef WATER_REFLECTION_PASS
+    vec3 exits = vec3(0.0);
+    for (int visit=0; visit<WATER_REFLECTION_STEPS && cursor<endPixel; ++visit) {
+        pixel = clamp(ivec2(first + dir * (cursor+0.0001)), ivec2(0), ivec2(size)-1);
+        bool emptyInterval = false;
+        for (int level=0; level<3; ++level) {
+            if (cursor < exits[level]) continue;
+            int side = level==0 ? 64 : (level==1 ? 16 : 4);
+            ivec2 cell = pixel/side;
+            vec2 edge = ((vec2(cell) + toward) * float(side) - first) * reciprocal;
+            edge = mix(edge, vec2(1e12), stationary);
+            float next = min(endPixel,min(edge.x,edge.y));
+            vec2 bounds = vec2(0.0,65504.0);
+            if (all(lessThanEqual((cell+1)*side, ivec2(size)))) {
+                ivec2 address = cell;
+                if (level==0) address.x += (int(size.x)+15)/16;
+                vec4 packedRange = texelFetch(colortex14,address,0);
+                bounds = level==2 ? packedRange.xy : packedRange.zw;
+            }
+            float za = 1.0/(z0+slope*cursor);
+            float zb = 1.0/(z0+slope*next);
+            float margin = max(0.02,0.002*max(za,zb));
+            if (bounds.x>bounds.y || min(za,zb)>bounds.y+margin || max(za,zb)<bounds.x-margin) {
+                cursor = max(cursor+0.001,next);
+                emptyInterval = true;
+                break;
+            }
+            exits[level] = next;
+        }
+        if (emptyInterval) continue;
+        if (riverPixelHit(pixel,size,start,ray,limit,distance)) return true;
+        vec2 nextPixel = (vec2(pixel) + toward - first)*reciprocal;
+        nextPixel = mix(nextPixel,vec2(1e12),stationary);
+        cursor = max(cursor+0.001,min(nextPixel.x,nextPixel.y));
+    }
+#else
     float insideLarge = 0.0;
     for (int visit = 0; visit < WATER_REFLECTION_STEPS && cursor < endPixel; ++visit) {
         pixel = clamp(ivec2(first + dir * (cursor + 0.0001)),ivec2(0),ivec2(size)-1);
@@ -136,6 +215,7 @@ bool riverScreenHit(vec3 start, vec3 ray, out ivec2 pixel, out float distance) {
         }
         cursor = max(cursor + 0.001,next);
     }
+#endif
     return false;
 }
 
@@ -159,7 +239,11 @@ vec3 riverTraceScene(sampler2D scene, vec3 origin, vec3 ray, float exposure, boo
         vec3 radiance;
         ivec2 pixel;
         if (!hit.glass && riverVisibleHit(origin + ray * travelled, mat3(gbufferModelView) * hit.normal, pixel)) {
+#ifdef WATER_REFLECTION_PASS
+            radiance = riverFilteredReceiver(scene,origin + ray * travelled,origin,ray,pixel);
+#else
             radiance = texelFetch(scene,pixel,0).rgb;
+#endif
         } else {
             rtFilterMirrorTexel(hit,worldRay,(length(origin) + travelled) * pixelAngle * float(RT_OPTICS_STRIDE));
             radiance = rtWaterMirrorOutgoing(hit,point,shadowtex0);
@@ -178,7 +262,12 @@ vec3 riverTraceScene(sampler2D scene, vec3 origin, vec3 ray, float exposure, boo
     ivec2 pixel;
     float remaining;
     if (riverScreenHit(origin + ray * (travelled + 0.006),ray,pixel,remaining)) {
+#ifdef WATER_REFLECTION_PASS
+        vec3 endpoint = origin + ray * (travelled + 0.006 + remaining);
+        vec3 colour = riverFilteredReceiver(scene,endpoint,origin,ray,pixel);
+#else
         vec3 colour = texelFetch(scene,pixel,0).rgb;
+#endif
         return sum + through * (inWater ? riverVolume(colour,scatter,remaining) : colour);
     }
     if (inWater) return sum + through * riverVolume(vec3(0.0),scatter,512.0);

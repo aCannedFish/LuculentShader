@@ -36,6 +36,7 @@ float riverSolarVisibility(vec3 normalView, float sky, vec3 world) {
 // Derive a tangent perturbation from a smooth gravity-wave field on top
 // surfaces and from a downward travelling field on falls. Every face keeps
 // its native raster position and its measured geometric normal at grazing.
+#include "/lib/water/river_image_filter.glsl"
 vec3 riverInterfaceNormal(vec3 geometric, vec3 relative, vec3 view, float footprint, bool flowing,
                           float rainExposure) {
     vec3 face = geometric;
@@ -49,9 +50,14 @@ vec3 riverInterfaceNormal(vec3 geometric, vec3 relative, vec3 view, float footpr
     vec3 p = mod(cameraPosition, 1024.0) + relative;
     vec2 slope;
     vec3 curvature;
-    riverWaveField(p.xz, frameTimeCounter, footprint, slope, curvature);
+    bool airMirror = isEyeInWater == 0 && abs(face.y) > 0.5;
+    float distanceToEye = length(relative);
+    float cosineToFace = abs(dot(face, view));
+    float width = airMirror ? riverImageFootprint(footprint, distanceToEye) : footprint;
+    riverWaveField(p.xz, frameTimeCounter, width, slope, curvature);
     if (top > 0.0 && rainExposure > 0.0) {
-        slope += rainRippleSlope(relative.xz + cameraPosition.xz, frameTimeCounter, footprint) * rainExposure;
+        float rainWidth = airMirror ? footprint * float(RT_OPTICS_STRIDE) : footprint;
+        slope += rainRippleSlope(relative.xz + cameraPosition.xz, frameTimeCounter, rainWidth) * rainExposure;
     }
     vec3 gradient = vec3(slope.x, 0.0, slope.y) * top;
 #if ENABLE_WATER_WAVES == 1
@@ -64,6 +70,13 @@ vec3 riverInterfaceNormal(vec3 geometric, vec3 relative, vec3 view, float footpr
     vec3 base = orientation * face;
     vec3 tilt = -orientation * tangent;
     float cosine = max(dot(base, view), 0.0);
+    if (airMirror) {
+        tilt *= riverImageSlopeScale(distanceToEye, cosine);
+        // A continuously bounded slope leaves the reflected ray on the air
+        // side without collapsing many different crests onto the horizon.
+        float bound = max(0.0001, 0.42 * cosine);
+        tilt *= bound * inversesqrt(bound * bound + dot(tilt, tilt));
+    }
     float limit = min(1.0, 0.4 * cosine / max(-dot(tilt, view), 0.0001));
     return normalize(base + tilt * limit);
 }
