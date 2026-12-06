@@ -55,8 +55,6 @@ option.DEBUG_VIEW = Debug View
 
 option.WATER_ROUGHNESS=Water Roughness
 option.WATER_REFLECTION_STRENGTH=Water Reflection Strength
-option.WATER_REFLECTION_MOTION_BLUR=Reflection Motion Blur
-option.WATER_REFLECTION_MOTION_BLUR.comment=BSL-style camera blur on reflections only. Refraction stays sharp.
 
 screen.WATER=Water
 option.ENABLE_WATER_TEXTURE=Water Texture
@@ -73,7 +71,7 @@ value.SMOOTH_BLOCK_LIGHT.1=On
 value.ENABLE_COLOURED_LIGHTING.0=Off
 value.ENABLE_COLOURED_LIGHTING.1=On
 
-option.WATER_SURFACE_OPACITY=Surface Scattering Opacity
+option.WATER_SURFACE_OPACITY=Water Scattering
 screen.WEATHER=Weather
 option.RAIN_PUDDLES_STRENGTH=Ground Wetness and Puddles
 option.ENABLE_REALISTIC_RAIN=Realistic Raindrops
@@ -84,8 +82,8 @@ option.RAIN_RIPPLE_STRENGTH=Rain Impact Ripples
 option.RAIN_RIPPLE_STRENGTH.comment=Expanding rain rings on water and puddles. Zero disables rings; unresolved distant rings fade out.
 option.RAIN_FOG_STRENGTH=Terrain Rain Fog
 option.WATER_ABSORPTION=Water Absorption
-option.WATER_REFRACTION_STRENGTH=Water Refraction Strength
-option.WATER_REFRACTION_STRENGTH.comment=Interpolates between straight transmission and the water IOR. Apparent depth and the underwater window use the same refraction solve.
+option.WATER_REFRACTION_STRENGTH=Underwater Refraction
+option.WATER_REFRACTION_STRENGTH.comment=Controls ray bending when looking out through the water surface.
 
 option.WATER_TURBIDITY=Water Turbidity
 
@@ -239,7 +237,7 @@ option.GI_STRENGTH.comment=Scales indirect light only. Zero hides GI while keepi
 option.GI_REFLECTANCE.comment=Energy retained by later surface reflections, multiplied by material albedo.
 option.ENABLE_COLOURED_LIGHTING.comment=Enable direct light colors. Ordinary block lighting remains when disabled; GI retains shared voxel work.
 option.WATER_WAVE_STRENGTH = Wave strength
-option.WATER_WAVE_STRENGTH.comment = Controls moving wave height and visible ripple contrast.
+option.WATER_WAVE_STRENGTH.comment=Sets the slope of waves used for reflections and caustics.
 
 
 option.AA_MODE=FXAA
@@ -357,8 +355,6 @@ value.ENABLE_DITHER.0=Off
 value.ENABLE_DITHER.1=On
 value.ENABLE_DOF.0=Off
 value.ENABLE_DOF.1=On
-value.WATER_REFLECTION_MOTION_BLUR.0=Off
-value.WATER_REFLECTION_MOTION_BLUR.1=On
 value.ENABLE_LIGHTNING.0=Off
 value.ENABLE_LIGHTNING.1=On
 value.ENABLE_SHADOWS.0=Off

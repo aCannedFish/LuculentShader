@@ -35,6 +35,7 @@ uniform sampler2D colortex9;
 uniform sampler2D colortex1;
 
 #include "/lib/water_entry_grid.glsl"
+#include "/lib/water/river_waves.glsl"
 uniform sampler2D shadowtex1;
 
 // Estimate blocker distance in light space, then integrate a disk matching
@@ -84,11 +85,14 @@ vec4 waterEntrySample(vec2 pixel) {
     float depth = validWaterMediumHistory(history)
         ? max(history.x + previousCameraPosition.y - cameraPosition.y, 0.0)
         : (1.0 - clamp(float(eyeBrightnessSmooth.y) / 240.0, 0.0, 1.0)) * 15.0;
-    vec3 normal = vec3(0.0, 1.0, 0.0);
-#if ENABLE_WATER_WAVES == 1
-    depth += getWaterWaveHeight(xz, frameTimeCounter);
-    normal = getWaterWaveNormal(xz, frameTimeCounter);
-#endif
+    // The sampled native waterline has no displaced geometry. Only the
+    // direction of sunlight changes with the grid-filtered interface slope.
+    vec2 slope;
+    vec3 curvature;
+    vec2 relativeXZ = xz - cameraPosition.xz;
+    riverWaveField(mod(cameraPosition.xz, 1024.0) + relativeXZ, frameTimeCounter,
+                   spacing, slope, curvature);
+    vec3 normal = normalize(vec3(-slope.x, 1.0, -slope.y));
     vec3 direction = refract(-getSunDirWorld(), normal, 1.0 / WATER_IOR);
     vec3 entry = vec3(xz.x, cameraPosition.y + depth, xz.y);
     return vec4(direction.xz, entrySolarCoverage(entry), depth);

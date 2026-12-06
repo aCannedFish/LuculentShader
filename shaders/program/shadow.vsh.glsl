@@ -1,12 +1,10 @@
 #define WL_RAW_SHADOW_WRITE
-// The geometry stage passes these values through after recording complete
-// transparent triangles. Fragment-stage names remain unchanged.
+// Pass native caster attributes to the RT scene capture and shadow rasterizer.
 #define vTexCoord gTexCoord
 #define vColor gColor
 #define vShadowPosition gShadowPosition
 #define vCasterNormal gCasterNormal
 #define vCasterLight gCasterLight
-#define vWaterFaceParity gWaterFaceParity
 #define vCaster gCaster
 
 /* Shadow vertices atomically publish a compact material per block. Priority is
@@ -139,100 +137,9 @@ SIMPLE_VARYING vec3 vShadowPosition;
 // Surface orientation and light levels belong to the same native alpha-tested texel.
 SIMPLE_VARYING vec3 vCasterNormal;
 SIMPLE_VARYING vec2 vCasterLight;
-flat SIMPLE_VARYING int vWaterFaceParity;
 // 投影体类别：0 不透明，1 发光方块，2 透光玻璃，3 水，4 薄植被。
 SIMPLE_VARYING float vCaster;
 SIMPLE_VARYING vec3 gNativePosition;
-flat SIMPLE_VARYING int gTransparentTriangle;
-
-uniform vec4 spriteBounds;
-#include "/lib/water_face_cache.glsl"
-
-// Each corner carries its active atlas UV, tint, AO and light levels.
-// Transparent terrain has its own class and can never supply an opaque hit.
-void waterCaptureFace(vec3 centre, vec3 normal, bool glass) {
-#if SIMPLE_DIMENSION == 0 && ENABLE_SHADOWS == 1
-    if (!isOpaqueTerrainStage() && !glass) return;
-    // Far bank fronts and overhangs remain useful even to a nearby mirror.
-    // Reserve sparse slots by omitting far wall backs and upward faces above
-    // the eye, which an ascending reflected ray from below cannot enter.
-    vec3 toEye = cameraPosition - centre;
-    if (isEyeInWater == 0 && dot(toEye, toEye) > 32.0 * 32.0) {
-        if (abs(normal.y) < 0.01 && dot(normal, toEye) < -6.0) return;
-        if (normal.y > 0.99 && toEye.y < -2.0) return;
-    }
-    ivec3 owner = ivec3(floor(centre));
-    ivec3 cell = owner - waterFarOrigin();
-    if (!waterFarInside(cell)) return;
-    vec3 n = abs(normal);
-    int axis = n.x > max(n.y, n.z) ? 0 : (n.y > n.z ? 1 : 2);
-    if (n[axis] < 0.9999) return;
-    vec3 offset = -at_midBlock.xyz / 64.0;
-    if (abs(offset[axis] - sign(normal[axis]) * 0.5) > 0.001) return;
-    vec2 local = waterFaceAxes(offset, axis);
-    int face = waterFindFace(owner, axis, normal[axis] < 0.0, true, glass);
-    if (face < 0) return;
-    if (any(greaterThan(abs(abs(local) - 0.5), vec2(0.001)))) {
-        imageAtomicOr(colorimg5, waterFaceAddress(face, 2), 16u);
-        imageAtomicOr(colorimg5, waterFaceAddress(face, 3), 16u);
-        return;
-    }
-    int corner = int(local.x > 0.0) + 2 * int(local.y > 0.0);
-    vec2 extent = spriteBounds.zw - spriteBounds.xy;
-    bool single = all(greaterThan(extent, vec2(0.0))) && any(notEqual(textureSize(gtexture, 0), atlasSize));
-    vec2 uv = single ? spriteBounds.xy + vaUV0 * extent : vaUV0;
-    vec2 middle = single ? spriteBounds.xy + mc_midTexCoord * extent : mc_midTexCoord;
-    uint key = packUnorm2x16(clamp(middle, 0.0, 1.0)) + 1u;
-    // A grass side can have a cutout overlay on top of its opaque base.
-    // Keep distinct native sprites separate even if their geometry coincides.
-    int layer = 0;
-    uint existing = imageAtomicCompSwap(colorimg5, waterFaceAddress(face, 0), 0u, key);
-    if (existing != 0u && existing != key) {
-        layer = 1;
-        existing = imageAtomicCompSwap(colorimg5, waterFaceAddress(face, 1), 0u, key);
-        if (existing != 0u && existing != key) {
-            imageAtomicOr(colorimg5, waterFaceAddress(face, 2), 16u);
-            imageAtomicOr(colorimg5, waterFaceAddress(face, 3), 16u);
-            return;
-        }
-    }
-    float priority = 0.0;
-    if (isMaskedTerrainSurface(gtexture, mc_midTexCoord, abs(vaUV0 - mc_midTexCoord))) {
-        vec2 pixels = abs(vaUV0 - mc_midTexCoord) * 2.0 * vec2(textureSize(gtexture, 0));
-        float lod = log2(max(max(pixels.x, pixels.y), 1.0));
-        priority = 1.0 + round(14.0 * (1.0 - textureLod(gtexture, mc_midTexCoord, lod).a));
-    }
-    uvec3 tint = uvec3(round(clamp(vaColor.rgb, 0.0, 1.0) * vec3(31, 63, 31)));
-    uint ao = uint(round(clamp(vaColor.a < 0.1 ? 1.0 : vaColor.a, 0.0, 1.0) * 15.0));
-    uvec2 lm = uvec2(round(clamp(vec2(vaUV2) / 240.0, 0.0, 1.0) * 15.0));
-    uint attributes = tint.x | (tint.y << 5u) | (tint.z << 11u) | (ao << 16u)
-        | (lm.x << 20u) | (lm.y << 24u);
-    if (glass) {
-        uint alpha = uint(round(clamp(vaColor.a < 0.1 ? 1.0 : vaColor.a, 0.0, 1.0) * 255.0));
-        attributes = (attributes & 0xfff0ffffu) | ((alpha & 15u) << 16u) | ((alpha >> 4u) << 28u);
-    }
-    imageAtomicExchange(colorimg5, waterFaceAddress(face, 4 + layer * 8 + corner), packUnorm2x16(uv));
-    imageAtomicExchange(colorimg5, waterFaceAddress(face, 8 + layer * 8 + corner), attributes);
-    // Keep coverage and the union of cutout priorities in the same atomic
-    // word. Traversal can now select a layer without fetching its four colours.
-    uint coverage = 1u << uint(corner + (glass ? 24 : 0));
-    coverage |= priority > 0.0 ? 1u << (8u + uint(priority)) : 0u;
-    uint previous = imageAtomicOr(colorimg5, waterFaceAddress(face, 2 + layer), coverage);
-    if (previous == 0u) {
-        imageAtomicOr(colorimg5, waterMacroAddress(waterMacroIndex(cell)), waterMacroBits(cell, axis, normal[axis] < 0.0));
-        uint heightBand = 1u << uint(cell.y / waterHeightBand);
-        imageAtomicOr(colorimg5, waterColumnAddress(waterColumnIndex(cell,4)), heightBand);
-        imageAtomicOr(colorimg5, waterColumnAddress(waterColumnIndex(cell,16)), heightBand);
-        if (glass) {
-            imageAtomicOr(colorimg5, waterGlassColumn(waterColumnIndex(cell, 16) - waterSmallColumns), heightBand);
-            int row = imageSize(colorimg5).y - 1;
-            imageAtomicOr(colorimg5, ivec2(18, row), 1u << uint(cell.x / (waterFarSize.x / 32)));
-            imageAtomicOr(colorimg5, ivec2(19, row), heightBand);
-            imageAtomicOr(colorimg5, ivec2(20, row), 1u << uint(cell.z / (waterFarSize.z / 32)));
-        }
-    }
-#endif
-}
 
 flat out int gViewOccluder;
 
@@ -289,22 +196,10 @@ void main() {
     // 4. 透传贴图坐标与顶点颜色，供片元着色器做 alpha 测试
     vTexCoord = vaUV0;
     vCasterNormal = mat3(shadowModelViewInverse) * normalMatrix * vaNormal;
-    vec3 nativeCentre = (shadowModelViewInverse * modelViewMatrix
-        * vec4(vaPosition + nativeModelOffset(), 1.0)).xyz + cameraPosition + at_midBlock.xyz / 64.0;
-    bool exitLayer = isTranslucentTerrainStage() && isEyeInWater == 1
-        && WATER_REFRACTION_STRENGTH > 0.0 && abs(legacyEntity.x - 100.0) > 0.5;
     // Keep coordinates relative to the camera's integer position. The
     // geometry stage receives the positions actually used by this shadow draw.
     gNativePosition = (shadowModelViewInverse * modelViewMatrix * vec4(position, 1.0)).xyz
         + fract(cameraPosition);
-    gTransparentTriangle = int(exitLayer);
-#if RT_OPTICS_STRIDE > 1
-    if (isEyeInWater == 1)
-#endif
-        waterCaptureFace(nativeCentre, normalize(vCasterNormal), exitLayer);
-    ivec3 parity = ivec3(floor(nativeCentre)) & 1;
-    vWaterFaceParity = (isOpaqueTerrainStage()) && all(lessThanEqual(abs(at_midBlock.xyz), vec3(32.01)))
-        ? parity.x + 2 * parity.y + 4 * parity.z : -1;
     vCasterLight = clamp(vec2(vaUV2) / 240.0, 0.0, 1.0);
     vColor = vaColor;
     if (vColor.a < 0.1) {

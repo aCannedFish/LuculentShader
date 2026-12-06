@@ -1,33 +1,22 @@
-#define WL_RAW_RASTER_READ
-#define SIMPLE_VARYING out
+// Estimate local underwater in-scattering once for the optical passes.
+#include "/lib/uniforms.glsl"
+#include "/lib/water/river_medium.glsl"
 
 in vec3 vaPosition;
-in vec4 vaColor;
-in vec3 vaNormal;
-in vec2 vaUV0;
-in ivec2 vaUV2;
-uniform vec3 modelOffset;
-uniform mat4 modelViewMatrix;
-uniform mat4 projectionMatrix;
-uniform mat3 normalMatrix;
-/* 水下色调与雾色只依赖相机和入水深度，在全屏顶点上求值。
- * 各顶点读取相同的帧内元数据，避免所有片元重复计算相同的颜色和指数项。
- * UV 仍由片元位置重建，顶点只传递颜色常量。
- */
-/* Water absorption and illuminated in-scattering shared by surface/underwater optics. */
-#include "/lib/water/water_volume_water_vertex.glsl"
-
+out vec3 vRiverScatter;
 uniform sampler2D colortex4;
-SIMPLE_VARYING vec3 vUnderwaterTint;
-SIMPLE_VARYING vec3 vUnderwaterScatter;
 
 void main() {
     gl_Position = vec4(vaPosition.xy * 2.0 - 1.0, 0.0, 1.0);
-    vUnderwaterTint = vec3(1.0);
-    vUnderwaterScatter = vec3(0.0);
+    vRiverScatter = vec3(0.0);
     if (isEyeInWater == 1) {
-        vec4 medium = texture(colortex4, vec2(0.5) / vec2(viewWidth, viewHeight));
-        vUnderwaterTint = underwaterSceneTint(medium.a, medium.r);
-        vUnderwaterScatter = underwaterScatterColor(medium.a, medium.r);
+        vec4 medium = texelFetch(colortex4, ivec2(0), 0);
+        float sky = clamp(medium.r, 0.0, 1.0);
+        float daylight = smoothstep(-0.10, 0.15, dot(normalize(sunPosition), normalize(upPosition)));
+        float block = clamp(float(eyeBrightnessSmooth.x) / 240.0, 0.0, 1.0);
+        vec3 ambient = vec3(0.032, 0.17, 0.22) * sky * sky * mix(0.055, 1.0, daylight);
+        vec3 local = vec3(0.13, 0.078, 0.038) * block * block * block * BLOCK_LIGHT_STRENGTH;
+        vRiverScatter = ambient * exp(-0.04 * max(medium.a, 0.0) * UNDERWATER_DEPTH_DIMMING)
+                      + local + vec3(0.005, 0.017, 0.022) * UNDERWATER_MIN_VISIBILITY;
     }
 }

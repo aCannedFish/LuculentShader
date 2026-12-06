@@ -1,59 +1,29 @@
 #define WL_RAW_RASTER_READ
 #define RT_WATER_MATCH_LIGHTING
-// Water optical stage 9: reflected radiance.
-/* RENDERTARGETS: 15 */
 #define SIMPLE_VARYING in
+/* RENDERTARGETS: 15 */
 layout(location=0) out vec4 fullOut0;
-#define RT_WATER_COLOUR_MIPS
-const bool colortex6MipmapEnabled = true;
-// Reflection needs sky, surface access and air transport, without scene tracing.
-#include "/lib/atmosphere/clouds_water.glsl"
-#include "/lib/core/space_forward.glsl"
-#include "/lib/lighting/shadow_filter_water.glsl"
-#include "/lib/water/surface_access.glsl"
-#include "/lib/water/mirror_normal.glsl"
-#include "/lib/water/reflected_environment.glsl"
-#include "/lib/atmosphere/reflected_air.glsl"
-uniform sampler2D colortex6;
-uniform sampler2D colortex9;
-uniform sampler2D colortex15;
-uniform sampler2D depthtex2;
-#include "/lib/water/lightmap_snapshot.glsl"
-#include "/lib/reflections/bsl_water_reflection.glsl"
+#include "/lib/water/river_trace.glsl"
+in vec3 vRiverScatter;
 
-// Resolve reflection separately from refraction to keep both programs within
-// native driver instruction limits. Preserve the pre-hand source underwater.
+// The native liquid face supplies the slope for both air-side reflection and
+// the underside of the surface. A reflection remains in its incident medium.
 void main() {
-    ivec2 pixel = ivec2(gl_FragCoord.xy);
-    if (isEyeInWater != 0) {
-        fullOut0 = texelFetch(colortex15, pixel, 0);
-        return;
-    }
     fullOut0 = vec4(0.0);
+    if (isEyeInWater > 1 || (isEyeInWater == 0 && WATER_REFLECTION_STRENGTH <= 0.0)) return;
+    ivec2 pixel = ivec2(gl_FragCoord.xy);
     vec4 surface = waterSurfaceAtPixel(colortex9, pixel);
-    if (surface.a <= 0.001 || WATER_REFLECTION_STRENGTH <= 0.0) return;
-    if (any(notEqual(rtWaterAnchor(colortex9, pixel), pixel))) return;
+    if (surface.a <= 0.0 || any(notEqual(rtWaterAnchor(colortex9, pixel), pixel))) return;
     vec2 uv = gl_FragCoord.xy / vec2(viewWidth, viewHeight);
     vec3 position = waterSurfacePosition(uv, surface.a);
-    vec3 world = viewToAbsoluteWorld(position);
-    vec3 mirrorNormal = waterMirrorNormal(position, world, waterImpactSlope(position, world, surface.b));
-    vec3 direction = reflect(normalize(position), mirrorNormal);
-    vec3 receiver;
-    vec4 reflected = traceBslWaterReflection(colortex6, depthtex2, position, mirrorNormal, receiver);
-    if (reflected.a > 0.0) {
-        // C6 is intrinsic surface radiance. Transport it through the reflected
-        // air segment before Fresnel composition; C11 handles eye-to-water air.
-        vec3 segment = receiver - position;
-        reflected.rgb = reflectionAirMedium(reflected.rgb, length(segment), segment, position);
+    vec3 reflected = reflect(normalize(position), riverNormal(surface.xy));
+    bool submerged = isEyeInWater == 1;
+    if (imageLoad(colorimg1, pixel).g > 0.0) {
+        // Near the horizon an unresolved wave can point a reflected ray through
+        // the mean surface. Keep that ray on its original side of open water.
+        vec3 up = mat3(gbufferModelView) * vec3(0.0, submerged ? -1.0 : 1.0, 0.0);
+        reflected = normalize(reflected + up * max(0.0001 - dot(up, reflected), 0.0));
     }
-    // Complete reflection coverage needs no background sky contribution.
-    if (reflected.a >= 1.0) {
-        fullOut0 = vec4(reflected.rgb, 1.0);
-        return;
-    }
-    vec3 sky = waterEnvironment(viewToAbsoluteWorld(position),
-        mat3(gbufferModelViewInverse) * direction, bslWaterSkyWeight(surface.b), false);
-    // The BSL result is already blended with the sky. Do not run the former
-    // geometry/environment fallback or reinterpret alpha as a hit distance.
-    fullOut0 = vec4(mix(sky, reflected.rgb, reflected.a), 1.0);
+    vec3 colour = riverTraceScene(colortex6, position, reflected, surface.b, submerged, vRiverScatter);
+    fullOut0 = vec4(colour, 1.0);
 }

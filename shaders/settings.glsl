@@ -105,8 +105,6 @@ const int noiseTextureResolution = 1024;
 // colortex0：场景颜色。用 16 位浮点保存，才能存下大于 1.0 的高光值，
 // 后面的色调映射（tone mapping）才有意义。若用 RGBA8，超过 1.0 会被直接截断。
 const int colortex0Format = RGBA16F;
-// UV, normal and tint refer to the same alpha-tested native fragment.
-const int shadowcolor1Format = RGBA32F;
 const int colortex5Format = R32UI;
 
 // colortex1：前期为几何数据，透明阶段 RG 为水参数，BA 为独立雨层矩。
@@ -127,7 +125,7 @@ const int colortex4Format = RGBA16F;
 const int colortex9Format = RGBA32F;
 // colortex6：deferred 保存的、不含透明水体的 HDR 场景。
 const int colortex6Format = RGBA16F;
-// colortex7：水面片元写入散射色。composite10 消费后复用为透射辐射与可验证的水底面标记。
+// colortex7 stores illuminated water scattering in air and exit radiance under water.
 const int colortex7Format = RGBA16F;
 // 单纹素介质历史，只保存相机水深、天光与帧号。
 const int colortex13Format = RGBA32F;
@@ -415,14 +413,10 @@ const vec4 colortex9ClearColor = vec4(0.0, 0.0, 0.0, 0.0);
 #define WATER_REFRACTION_STRENGTH 1.0 // [0.0 0.5 1.0]
 #endif
 
-// 粗糙度控制高光宽度、倒影模糊与水下界面过滤，降低清晰镜面贡献。
+// 水面微表面粗糙度控制太阳与月亮高光的宽度。
 #ifndef WATER_ROUGHNESS
 #define WATER_ROUGHNESS 0.25 // [0.04 0.08 0.12 0.18 0.25 0.35]
 #endif
-#ifndef WATER_REFLECTION_MOTION_BLUR
-#define WATER_REFLECTION_MOTION_BLUR 0 // [0 1]
-#endif
-
 #ifndef WATER_REFLECTION_STRENGTH
 #define WATER_REFLECTION_STRENGTH 1.0 // [0.0 0.15 0.3 0.45 0.6 0.75 1.0]
 #endif
@@ -447,7 +441,7 @@ const vec4 colortex9ClearColor = vec4(0.0, 0.0, 0.0, 0.0);
 #endif
 // 程序焦散只调制已有的日照辐射，0 关闭。
 #ifndef WATER_CAUSTICS_STRENGTH
-#define WATER_CAUSTICS_STRENGTH 0.0 // [0.0 0.35 0.65 1.0 1.5]
+#define WATER_CAUSTICS_STRENGTH 0.65 // [0.0 0.35 0.65 1.0 1.5]
 #endif
 // 水下光柱的固定积分步数；与水底焦散质量独立。
 #ifndef WATER_SHAFT_STEPS

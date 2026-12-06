@@ -1,12 +1,11 @@
-/* The underwater triangle arena is idle above water. Reuse a bounded part
- * for native fluid top heights, captured before terrain rendering. A zero
- * entry means unknown; it never licenses clipping a submerged plant.
- */
-#include "/lib/water_storage_layout.glsl"
+// Native water heights for clipping submerged vegetation, stored between the
+// near-geometry votes and the last row of frame metadata in colortex5.
+const int waterPlantSide = 512;
+const int waterPlantCells = waterPlantSide * waterPlantSide;
 
 ivec2 waterPlantAddress(int index) {
     ivec2 size = imageSize(colorimg5);
-    int address = (size.y - 1) * size.x - waterTriangleWords + index;
+    int address = (size.y - 1) * size.x - waterPlantCells + index;
     return ivec2(address % size.x, address / size.x);
 }
 
