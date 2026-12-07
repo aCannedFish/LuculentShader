@@ -36,7 +36,7 @@ float riverSolarVisibility(vec3 normalView, float sky, vec3 world) {
 // Derive a tangent perturbation from a smooth gravity-wave field on top
 // surfaces and from a downward travelling field on falls. Every face keeps
 // its native raster position and its measured geometric normal at grazing.
-#include "/lib/water/river_image_filter.glsl"
+#include "/lib/reflections/bsl_water_surface.glsl"
 vec3 riverInterfaceNormal(vec3 geometric, vec3 relative, vec3 view, float footprint, bool flowing,
                           float rainExposure) {
     vec3 face = geometric;
@@ -47,17 +47,21 @@ vec3 riverInterfaceNormal(vec3 geometric, vec3 relative, vec3 view, float footpr
         float axis = abs(face.x) > abs(face.z) ? face.x : face.z;
         if (axis < 0.0) face = -face;
     }
+    float orientation = dot(view, face) < 0.0 ? -1.0 : 1.0;
+    if (isEyeInWater == 0 && abs(face.y) > 0.5) {
+        vec3 surface = bslAirWaterNormal(face, relative, view, length(vViewPos));
+        if (rainExposure > 0.0 && weatherRainAmount() > 0.001) {
+            vec2 hits = rainRippleSlope(relative.xz + cameraPosition.xz, frameTimeCounter, footprint);
+            surface = normalize(surface - vec3(hits.x, 0.0, hits.y) * rainExposure);
+        }
+        return surface * orientation;
+    }
     vec3 p = mod(cameraPosition, 1024.0) + relative;
     vec2 slope;
     vec3 curvature;
-    bool airMirror = isEyeInWater == 0 && abs(face.y) > 0.5;
-    float distanceToEye = length(relative);
-    float cosineToFace = abs(dot(face, view));
-    float width = airMirror ? riverImageFootprint(footprint, distanceToEye) : footprint;
-    riverWaveField(p.xz, frameTimeCounter, width, slope, curvature);
+    riverWaveField(p.xz, frameTimeCounter, footprint, slope, curvature);
     if (top > 0.0 && rainExposure > 0.0) {
-        float rainWidth = airMirror ? footprint * float(RT_OPTICS_STRIDE) : footprint;
-        slope += rainRippleSlope(relative.xz + cameraPosition.xz, frameTimeCounter, rainWidth) * rainExposure;
+        slope += rainRippleSlope(relative.xz + cameraPosition.xz, frameTimeCounter, footprint) * rainExposure;
     }
     vec3 gradient = vec3(slope.x, 0.0, slope.y) * top;
 #if ENABLE_WATER_WAVES == 1
@@ -66,17 +70,9 @@ vec3 riverInterfaceNormal(vec3 geometric, vec3 relative, vec3 view, float footpr
     }
 #endif
     vec3 tangent = gradient - face * dot(gradient, face);
-    float orientation = dot(view, face) < 0.0 ? -1.0 : 1.0;
     vec3 base = orientation * face;
     vec3 tilt = -orientation * tangent;
     float cosine = max(dot(base, view), 0.0);
-    if (airMirror) {
-        tilt *= riverImageSlopeScale(distanceToEye, cosine);
-        // A continuously bounded slope leaves the reflected ray on the air
-        // side without collapsing many different crests onto the horizon.
-        float bound = max(0.0001, 0.42 * cosine);
-        tilt *= bound * inversesqrt(bound * bound + dot(tilt, tilt));
-    }
     float limit = min(1.0, 0.4 * cosine / max(-dot(tilt, view), 0.0001));
     return normalize(base + tilt * limit);
 }

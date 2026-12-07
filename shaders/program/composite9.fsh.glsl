@@ -1,31 +1,76 @@
-#define WL_RAW_RASTER_READ
-#define RT_WATER_MATCH_LIGHTING
 #define SIMPLE_VARYING in
 /* RENDERTARGETS: 15 */
 layout(location=0) out vec4 fullOut0;
-#include "/lib/water/river_trace.glsl"
+#include "/lib/uniforms.glsl"
+#include "/lib/core/common.glsl"
+#include "/lib/core/space_forward.glsl"
+#include "/lib/water/surface_access.glsl"
+#include "/lib/water/river_medium.glsl"
+uniform sampler2D colortex6;
+uniform sampler2D colortex9;
+uniform sampler2D depthtex2;
 in vec3 vRiverScatter;
 
-// The native liquid face supplies the slope for both air-side reflection and
-// the underside of the surface. A reflection remains in its incident medium.
+// March the BSL water ray through the paired opaque depth and HDR buffers.
+// A clear depth or a hit behind the starting surface cannot add a reflection.
+vec4 bslWaterScreenRay(vec3 origin, vec3 direction, out float path) {
+    float stepLength = 1.2;
+    float travelled = stepLength;
+    int refinements = 0;
+    path = 0.0;
+    // Keep the reference budget on normal viewports and bound the work on
+    // tiny render targets. The runtime bound also leaves the march as a loop.
+    int visitLimit = min(textureSize(depthtex2, 0).x, 40);
+    for (int visit = 0; visit < visitLimit; ++visit) {
+        vec3 point = origin + direction * travelled;
+        vec4 clip = gbufferProjection * vec4(point, 1.0);
+        if (abs(clip.w) < 1e-7) break;
+        vec3 projected = clip.xyz / clip.w * 0.5 + 0.5;
+        if (any(lessThan(projected, vec3(0.0))) || any(greaterThan(projected, vec3(1.0)))) break;
+        float depth = textureLod(depthtex2, projected.xy, 0.0).r;
+        if (depth < 0.999999) {
+            vec3 receiver = screenToView(projected.xy, depth);
+            float threshold = 1.1 * pow(stepLength * pow(travelled, 0.11), 1.1);
+            if (dot(receiver - origin, direction) > 0.0 && distance(point, receiver) < threshold) {
+                ++refinements;
+                if (refinements == 4) {
+                    vec4 colour = textureLod(colortex6, projected.xy, 0.0);
+                    vec2 edge = 2.0 * abs(projected.xy - 0.5);
+                    path = distance(origin, receiver);
+                    float coverage = clamp(1.0 - pow(max(edge.x, edge.y), 120.0), 0.0, 1.0);
+                    return vec4(colour.rgb, colour.a > 0.5 ? coverage : 0.0);
+                }
+                travelled -= stepLength;
+                stepLength *= 0.1;
+            }
+        }
+        stepLength *= 1.8;
+        travelled += stepLength;
+    }
+    return vec4(0.0);
+}
+
+// The reference reflection marches the screen and fades to the environment
+// at its edges. Underwater reflection retains the incident water's absorption.
 void main() {
     fullOut0 = vec4(0.0);
-    if (isEyeInWater > 1 || (isEyeInWater == 0 && WATER_REFLECTION_STRENGTH <= 0.0)) return;
+    bool submerged = isEyeInWater == 1;
+    if (isEyeInWater > 1 || (!submerged && WATER_REFLECTION_STRENGTH <= 0.0)) return;
     ivec2 pixel = ivec2(gl_FragCoord.xy);
     vec4 surface = waterSurfaceAtPixel(colortex9, pixel);
     if (surface.a <= 0.0 || any(notEqual(rtWaterAnchor(colortex9, pixel), pixel))) return;
     vec2 uv = gl_FragCoord.xy / vec2(viewWidth, viewHeight);
-    vec3 position = waterSurfacePosition(uv, surface.a);
-    vec3 reflected = reflect(normalize(position), riverNormal(surface.xy));
-    bool submerged = isEyeInWater == 1;
-    bool horizontal = imageLoad(colorimg1, pixel).g > 0.0;
-    if (horizontal) {
-        // Near the horizon an unresolved wave can point a reflected ray through
-        // the mean surface. Keep that ray on its original side of open water.
-        vec3 up = mat3(gbufferModelView) * vec3(0.0, submerged ? -1.0 : 1.0, 0.0);
-        reflected = normalize(reflected + up * max(0.0001 - dot(up, reflected), 0.0));
+    vec3 origin = waterSurfacePosition(uv, surface.a);
+    vec3 normal = decodeNormal(surface.xy);
+    vec3 reflected = normalize(reflect(normalize(origin), normal));
+    float path;
+    vec4 hit = bslWaterScreenRay(origin, reflected, path);
+    if (submerged) {
+        vec3 medium = riverVolume(vec3(0.0), vRiverScatter, 512.0);
+        if (hit.a > 0.0) hit.rgb = riverVolume(hit.rgb, vRiverScatter, path);
+        fullOut0 = vec4(mix(medium, hit.rgb, hit.a), 1.0);
+        return;
     }
-    float footprint = horizontal && !submerged ? 0.65 * smoothstep(20.0, 36.0, length(position)) : 0.0;
-    vec3 colour = riverTraceScene(colortex6, position, reflected, surface.b, submerged, vRiverScatter, footprint);
-    fullOut0 = vec4(colour, 1.0);
+    // Zero alpha marks untraced pixels; one plus coverage is an air ray.
+    fullOut0 = vec4(hit.rgb * hit.a, 1.0 + hit.a);
 }

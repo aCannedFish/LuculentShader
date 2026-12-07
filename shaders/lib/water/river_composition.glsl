@@ -11,7 +11,6 @@ layout(location=0) out vec4 fullOut0;
 #include "/lib/water_interface.glsl"
 #include "/lib/water/river_medium.glsl"
 #include "/lib/water/river_waves.glsl"
-#include "/lib/water/river_image_filter.glsl"
 #include "/lib/surface/transparency.glsl"
 #include "/lib/atmosphere/volume_resolution.glsl"
 #include "/lib/weather/weather.glsl"
@@ -61,6 +60,12 @@ vec3 riverHighlight(vec3 n, vec3 view, vec3 light, vec3 radiance, float alpha2) 
     return radiance * (nl * fresnel * visibility * alpha2 / (3.141593 * d * d));
 }
 
+// The reference's water mirror uses a 1% normal-incidence Fresnel floor.
+float bslSurfaceFresnel(float cosine) {
+    float grazing = 1.0 - clamp(cosine, 0.0, 1.0);
+    return 0.01 + 0.99 * grazing * grazing * grazing * grazing * grazing;
+}
+
 // Resolve clear water against the exact camera pixel. Keep the solid HDR
 // colour, its depth, the material tag and any submerged transparent layer paired.
 vec3 riverSurface(vec2 uv, ivec2 pixel, vec4 surface, vec3 position, vec3 normal,
@@ -88,16 +93,12 @@ vec3 riverSurface(vec2 uv, ivec2 pixel, vec4 surface, vec3 position, vec3 normal
     bed = applyTransparentLayer(bed, submergedLayer);
     vec3 scatter = texelFetch(colortex7, pixel, 0).rgb;
     vec3 transmitted = riverVolume(bed, scatter, path);
-    float f = waterDielectricFresnel(abs(dot(-incident, normal)), 1.0 / 1.333) * WATER_REFLECTION_STRENGTH;
+    float f = bslSurfaceFresnel(dot(-incident, normal)) * WATER_REFLECTION_STRENGTH;
     vec3 reflection = f > 0.0001 ? rtReadMirror(colortex15, colortex9, pixel) : vec3(0.0);
     vec3 colour = mix(transmitted, reflection * WATER_REFLECTION_BRIGHTNESS, f);
 #if SIMPLE_DIMENSION == 0
     if (sun > 0.0 && WATER_SPECULAR_STRENGTH * WATER_REFLECTION_STRENGTH > 0.0) {
         float alpha2 = max(0.0016, pow(WATER_ROUGHNESS, 4.0)) + min(normalVariance, 0.04);
-        if (!sheet) {
-            float cosine = abs(dot(incident, mat3(gbufferModelView) * vec3(0.0, 1.0, 0.0)));
-            alpha2 += riverImageVariance(length(relative), cosine);
-        }
         vec3 glint = riverHighlight(normal, -incident, normalize(sunPosition), getSunLightColor(), alpha2);
         glint += riverHighlight(normal, -incident, normalize(moonPosition), getMoonLightColor(), alpha2);
         colour += glint * sun * WATER_SPECULAR_STRENGTH * WATER_REFLECTION_STRENGTH;

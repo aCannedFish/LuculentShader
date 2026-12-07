@@ -27,7 +27,8 @@ NASA SVS 说明未另行标注的内容属于公共领域，可下载、使用�
 - [Photon](https://github.com/sixthsurge/photon)：对照本机源码的打包 Bloom 降采样、圆盘景深和运动模糊组织，保留本项目的颜色、深度与历史接口。
 - Derivative Main d24.4.14（本机安装包）：参考体积雾的高度衰减、三维密度团和透射率积分思路，独立适配至现有体积管线；不分发其源码或美术资产。
 - [Iris Shader 教程](https://tt432.github.io/iris-shader-tutorial/)：参考水体通道分工、屏幕空间反射与后处理组织。
-- [BSL Shaders](https://bitslablab.com/bslshaders/)（CaptTatsu）：本机 Standard v7.0p1 的屏幕步进、细化和边缘混合用于积水等材质倒影，也是快速 FXAA 的实现参考。此前版本的水面调色和倒影模糊也曾以 BSL 为对照。
+- [BSL Shaders](https://capttatsu.com/bslshaders/)（CaptTatsu）的 Standard v7.0p1 提供水面波纹、视差、屏幕步进、细化和边缘混合的参考。Luculent 独立适配这些算法，也参考了 BSL 的快速 FXAA。[使用条款](https://www.curseforge.com/minecraft/shaders/bsl-shaders#description)
+- [Iris 1.21.11 默认噪声纹理](https://github.com/IrisShaders/Iris/blob/1.21.11/common/src/main/java/net/irisshaders/iris/targets/backed/NativeImageBackedNoiseTexture.java#L18-L51)的红通道使用独立生成的数据复现，作为水波输入。
 - [GPU Gems 3 空间划分](https://developer.nvidia.com/gpugems/gpugems3/part-v-physics-simulation/chapter-32-broad-phase-collision-detection-cuda)：参考保守候选索引与精确几何检查的分工。
 - [Narkowicz 的 ACES 曲线拟合](https://knarkowicz.wordpress.com/2016/01/06/aces-filmic-tone-mapping-curve/)：保留其简化拟合系数，仅映射亮度并加入本项目的色域约束。原作者允许按 CC0 或 MIT 使用该拟合。
 

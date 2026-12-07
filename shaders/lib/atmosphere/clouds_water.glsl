@@ -70,7 +70,11 @@ vec4 traceVolumetricCloudsLit(vec3 origin, vec3 ray, float limit, bool reflectio
     float phase = cloudPhase(cosine, 0.62) * 0.8 + cloudPhase(cosine, -0.20) * 0.2;
     // Neighbouring mirror pixels see the same cloud volume. A shared midpoint
     // keeps the 16-step cloud estimate coherent as the reflected image moves.
+#ifdef WATER_REFLECTION_COMPUTE
+    float jitter = 0.5;
+#else
     float jitter = reflection ? 0.5 : cloudCellHash(floor(gl_FragCoord.xy));
+#endif
     vec4 bolt = lightningState();
     float flash = lightningPulse(bolt);
     vec3 accumulated = vec3(0.0);
