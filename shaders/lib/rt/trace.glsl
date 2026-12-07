@@ -120,7 +120,13 @@ int rtSceneHit(vec3 origin, vec3 ray, float limit, bool lightRay, out RtHit hit)
             continue;
         }
         int bin = rtBinIndex(cell);
-        if ((rtBinState[bin] & rtBinOverflowBit) != 0u) return RT_INCOMPLETE;
+        uint state = rtBinState[bin];
+        if ((state & rtBinOverflowBit) != 0u) return RT_INCOMPLETE;
+#if GI_QUALITY > 0
+        // The old result is incomplete whenever more links remain than
+        // its traversal budget allows, even if the prefix contains a hit.
+        if ((state >> rtBinLinkShift) > uint(max(rtBinLimit, 0))) return RT_INCOMPLETE;
+#endif
         float crossing = min(next.x, min(next.y, next.z));
         hit.distance = min(crossing + 0.0001, limit);
         uint link = rtHeads[bin];
