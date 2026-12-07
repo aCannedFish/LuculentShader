@@ -65,7 +65,9 @@ void main() {
     // bins. Axis ties are tested on both ends of the ray's crossing interval.
     vec3 lo = min(tri.a, min(b, c));
     vec3 hi = max(tri.a, max(b, c));
+#if GI_QUALITY > 0
     if ((tri.flags & 1u) != 0u) rtMarkActorProbes(lo, hi, cameraBlock, rtMixBits(signature ^ tri.tint));
+#endif
     vec3 mid = 0.5 * (lo + hi);
     ivec3 first = max(rtBin(min(mid, lo + 0.00001)), ivec3(0));
     ivec3 last = min(rtBin(max(mid, hi - 0.00001)), rtGrid - 1);

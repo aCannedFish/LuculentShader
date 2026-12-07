@@ -16,8 +16,10 @@ void main() {
     }
     if (index < 2048) {
         rtSceneHash[index] = 0u;
+#if GI_QUALITY > 0
         rtActorLow[index] = ivec4(2147483647, 2147483647, 2147483647, 0);
         rtActorHigh[index] = ivec4(-2147483647, -2147483647, -2147483647, 0);
+#endif
     }
     if (index < 256) rtMacro[index] = 0u;
     rtHeads[index] = 0u;
