@@ -96,7 +96,34 @@ vec2 postDepthEndpoints(ivec2 pixel, ivec2 last, float centre) {
     return curvature > max(0.0000002, (endpoints.y - endpoints.x) * 0.1) ? endpoints : vec2(centre);
 }
 
-vec3 postTemporalResolve(ivec2 pixel, vec2 uv, bool valid, out float storedDepth) {
+// A receding foreground may still contribute legitimate subpixel coverage.
+// Remove weak trails only from the displayed colour and preserve the
+// accumulated silhouette in history for its next reprojection.
+vec3 postWeakTrailCorrection(vec3 current, vec3 resolved, float minimumY, float maximumY) {
+    float currentY = postToYCoCg(current / (1.0 + luma(current))).x;
+    float resolvedY = postToYCoCg(resolved / (1.0 + luma(resolved))).x;
+    float contrast = resolvedY < currentY ? currentY - minimumY : maximumY - currentY;
+    float coverage = abs(resolvedY - currentY) / max(contrast, 0.001);
+    float blend = (1.0 - smoothstep(0.16, 0.25, coverage))
+        * smoothstep(0.0, 0.02, coverage) * smoothstep(0.004, 0.02, contrast);
+    return (current - resolved) * blend;
+}
+
+// The depth search includes eight neighbours, while the actual colour
+// reconstruction uses only four taps. A near surface seen elsewhere in the
+// search cannot justify a trail on a fully uncovered background pixel.
+bool postUncoveredFootprint(ivec2 base, vec2 fraction, ivec2 last, float boundary) {
+    for (int i = 0; i < 4; ++i) {
+        ivec2 corner = ivec2(i & 1, i >> 1);
+        vec2 weight = mix(1.0 - fraction, fraction, vec2(corner));
+        if (weight.x * weight.y < 0.005) continue;
+        if (postWorldSampleDepth(clamp(base + corner, ivec2(0), last)) <= boundary) return false;
+    }
+    return true;
+}
+
+vec3 postTemporalResolve(ivec2 pixel, vec2 uv, bool valid, out float storedDepth, out vec3 displayCorrection) {
+    displayCorrection = vec3(0.0);
     float depth = texelFetch(depthtex0, pixel, 0).r;
     bool sky = depth >= 0.999999;
     bool hand = postHandPixel(depthtex0, depthtex2, uv);
@@ -121,6 +148,7 @@ vec3 postTemporalResolve(ivec2 pixel, vec2 uv, bool valid, out float storedDepth
     }
     vec3 previous = postPreviousPosition(uv, depth);
     float backgroundDepth = -1.0;
+    bool uncovered = false;
     vec2 resolution = vec2(textureSize(colortex0, 0));
     bool moving = length(cameraPosition - previousCameraPosition) > 0.0001
         || length((uv - previous.xy) * resolution) >= 0.05;
@@ -134,7 +162,11 @@ vec3 postTemporalResolve(ivec2 pixel, vec2 uv, bool valid, out float storedDepth
             sky = false;
             storedDepth = closest;
             previous = postPreviousPosition(uv, endpoints.x);
-            backgroundDepth = endpoints.y >= 0.999999 ? 0.0 : postPreviousPosition(uv, endpoints.y).z;
+            vec3 previousFar = postPreviousPosition(uv, endpoints.y);
+            backgroundDepth = endpoints.y >= 0.999999 ? 0.0 : previousFar.z;
+            if (length((previous.xy - previousFar.xy) * resolution) > 0.55) {
+                uncovered = postUncoveredFootprint(base, fraction, last, mix(endpoints.x, endpoints.y, 0.5));
+            }
         }
     }
     if (any(lessThan(previous.xy, vec2(0.0))) || any(greaterThan(previous.xy, vec2(1.0)))) {
@@ -183,6 +215,10 @@ vec3 postTemporalResolve(ivec2 pixel, vec2 uv, bool valid, out float storedDepth
     // 亮度加权的 HDR 混合抑制极亮样本，历史仍以未经曝光的线性颜色保存。
     float currentWeight = (1.0 - weight) / (1.0 + luma(centre));
     float historyWeight = weight / (1.0 + luma(history));
-    return (centre * currentWeight + history * historyWeight) / (currentWeight + historyWeight);
+    vec3 resolved = (centre * currentWeight + history * historyWeight) / (currentWeight + historyWeight);
+    if (uncovered) {
+        displayCorrection = postWeakTrailCorrection(centre, resolved, low.x, high.x);
+    }
+    return resolved;
 #endif
 }

@@ -21,8 +21,9 @@ void main() {
     vec2 uv = gl_FragCoord.xy / vec2(viewWidth, viewHeight);
     bool valid = postHistoryValid(colortex13);
     float depth;
-    vec3 color = postTemporalResolve(pixel, uv, valid, depth);
-    sceneOut = vec4(color, 1.0);
+    vec3 displayCorrection;
+    vec3 color = postTemporalResolve(pixel, uv, valid, depth, displayCorrection);
+    sceneOut = vec4(color + displayCorrection, 1.0);
     historyOut = vec4(color, depth);
     if (pixel.y == 0) {
         if (pixel.x == 0) {
