@@ -44,30 +44,7 @@ vec3 riverNormal(vec2 packedNormal) {
     return normalize(n);
 }
 
-// Solar focusing changes irradiance on the actual bottom. The determinant of
-// the wave-slope mapping gives relative flux; filtering bounds unresolved folds.
-float riverCaustic(vec3 receiver, float depth, float footprint, float sunlight) {
-#if SIMPLE_DIMENSION == 0 && ENABLE_WATER_WAVES == 1
-    if (WATER_CAUSTICS_STRENGTH <= 0.0 || sunlight <= 0.0 || depth <= 0.0) return 1.0;
-    vec3 sun = normalize(mat3(gbufferModelViewInverse) * sunPosition);
-    if (sun.y <= 0.0) return 1.0;
-    float eta = 1.0 / 1.333;
-    vec3 down = refract(-sun, vec3(0.0, 1.0, 0.0), eta);
-    float path = depth / max(-down.y, 0.1);
-    vec2 entry = mod(cameraPosition.xz, 1024.0) + receiver.xz - down.xz * path;
-    vec2 slope;
-    vec3 curvature;
-    riverWaveField(entry, frameTimeCounter, max(footprint, 0.025 * path), slope, curvature);
-    float focus = path * (-down.y - eta * sun.y);
-    float determinant = (1.0 + focus * curvature.x) * (1.0 + focus * curvature.z)
-                      - focus * focus * curvature.y * curvature.y;
-    float gain = clamp(1.0 / max(abs(determinant), 0.45), 0.65, 1.65);
-    float strength = smoothstep(0.04, 0.28, sun.y) * sunlight * exp(-0.14 * path);
-    return 1.0 + (gain - 1.0) * strength * WATER_CAUSTICS_STRENGTH;
-#else
-    return 1.0;
-#endif
-}
+#include "/lib/water/river_caustic.glsl"
 
 // The finite angular size of the source and the normal footprint broaden the
 // highlight. The incoming sun and moon share the captured surface shadow.
@@ -103,10 +80,10 @@ vec3 riverSurface(vec2 uv, ivec2 pixel, vec4 surface, vec3 position, vec3 normal
     }
     vec4 nativeBed = texelFetch(colortex6, pixel, 0);
     vec3 bed = nativeBed.rgb;
-    float footprint = max(0.001, -receiverView.z * 2.0 * abs(gbufferProjectionInverse[1][1]) / viewHeight);
+    float footprint = riverBedFootprint(receiverView);
     bool floorFace = int(fract(nativeBed.a) * 16.0) == 3;
     if (!sheet && floorFace && depth < 0.999999)
-        bed *= riverCaustic(receiver, max(relative.y - receiver.y, 0.0), footprint, sun);
+        bed *= riverCaustic(receiver, max(relative.y - receiver.y, 0.0), footprint);
     submergedLayer.rgb += glassCorrection * submergedLayer.a;
     bed = applyTransparentLayer(bed, submergedLayer);
     vec3 scatter = texelFetch(colortex7, pixel, 0).rgb;
@@ -150,12 +127,8 @@ vec3 riverUnderwater(vec2 uv, ivec2 pixel, float closestDepth, vec4 surface) {
         if (int(fract(bed.a) * 16.0) == 3) {
             vec3 relative = (gbufferModelViewInverse * vec4(opaque, 1.0)).xyz;
             float thickness = max(estimateUnderwaterDepth() - relative.y, 0.0);
-            float footprint = -opaque.z * 2.0 * abs(gbufferProjectionInverse[1][1]) / viewHeight;
-            vec4 sunClip = shadowProjection * shadowModelView * vec4(relative, 1.0);
-            vec3 up = mat3(gbufferModelView) * vec3(0.0, 1.0, 0.0);
-            float sun = (WATER_CAUSTICS_STRENGTH > 0.0 ? sampleSoftDirectionalShadow(shadowtex1, sunClip, up, path) : 0.0)
-                      * clamp(float(eyeBrightnessSmooth.y) / 240.0, 0.0, 1.0) * (1.0 - rainStrength);
-            colour *= riverCaustic(relative, thickness, footprint, sun);
+            float footprint = riverBedFootprint(opaque);
+            colour *= riverCaustic(relative, thickness, footprint);
         }
     }
     return riverVolume(colour, vRiverScatter, path) + sampleWaterShafts(uv, path);
