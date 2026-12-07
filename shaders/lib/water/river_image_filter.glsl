@@ -3,10 +3,12 @@
 
 // A reflected sky or shoreline spans many microfacets. Keep resolved broad
 // slopes in the mirror direction, and transfer their unresolved variance to
-// the highlight. The falloff follows the distance/grazing treatment in BSL.
+// the highlight. Taper distant displacement as in Kappa and retain the
+// separate grazing limit that keeps open-water reflections above the surface.
 float riverImageSlopeScale(float distanceToEye, float cosine) {
     float grazing = smoothstep(0.0, 0.50, cosine);
-    return mix(0.32, 0.84, grazing) * inversesqrt(sqrt(1.0 + distanceToEye / 8.0));
+    float distantWaves = mix(0.10, 1.0, exp(-distanceToEye / 32.0));
+    return mix(0.32, 0.84, grazing) * distantWaves;
 }
 
 // The footprint is in blocks on the native water plane. A finite near-field

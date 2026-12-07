@@ -13,7 +13,13 @@ vec3 waterEnvironment(vec3 originWorld, vec3 rayWorld, float skyVisibility, bool
     if (skyVisibility <= 0.001) {
         return vec3(0.0);
     }
+#ifdef WATER_REFLECTION_PASS
+    // A single open-water mirror ray cannot integrate subpixel star discs.
+    // Keep them in direct views and the separate glass and exit-ray paths.
+    vec3 sky = skyAtmosphereRadiance(rayWorld);
+#else
     vec3 sky = skyAtmosphereRadiance(rayWorld) + skyStars(rayWorld);
+#endif
     if (celestial) {
         sky += skyCelestialRadiance(rayWorld);
     }
