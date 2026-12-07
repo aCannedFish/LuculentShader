@@ -40,9 +40,9 @@ vec3 giSurfaceIrradiance(vec3 viewPosition, vec3 normalView) {
 #define rtSurfaceLinkWords(cell) rtReadProbeLinks(cell)
 #endif
 struct RtSurfaceTap {
-    ivec3 base;
     RtLinkBits links;
     float weight;
+    uint corners;
 };
 
 bool rtSameLinkGroup(ivec3 base) {
@@ -69,12 +69,19 @@ bool rtProbeCachedCorner(ivec3 home, ivec3 tap, int a, int b) {
         || (rtProbeCachedStep(home, alongB, b) && rtProbeCachedStep(alongB, tap, a));
 }
 
-bool rtDirectTap(vec3 point, ivec3 cell, ivec3 cameraCell) {
-    vec3 delta = vec3(cell - cameraCell) + 0.5 - point;
+vec3 rtTapDelta(vec3 point, ivec3 cell, ivec3 cameraCell) {
+    return vec3(cell - cameraCell) + 0.5 - point;
+}
+
+bool rtDirectTapDelta(vec3 point, vec3 delta) {
     float distance = length(delta);
     if (distance <= 0.002) return true;
     RtHit hit;
     return rtSceneHit(point, delta / distance, distance - 0.001, true, hit) == RT_CLEAR;
+}
+
+bool rtDirectTap(vec3 point, ivec3 cell, ivec3 cameraCell) {
+    return rtDirectTapDelta(point, rtTapDelta(point, cell, cameraCell));
 }
 
 #ifdef RT_GI_HOME_INTERIOR
@@ -97,9 +104,24 @@ bool rtHomeInteriorClear(vec3 point) {
 }
 #endif
 
+// Align the packed tap to the receiver's eight probe corners. The validity
+// mask excludes corners that belong to only one of the neighbouring groups.
+void rtAlignSurfaceTap(inout RtSurfaceTap tap, ivec3 delta) {
+    if (any(greaterThan(abs(delta), ivec3(1)))) return;
+
+    uint corners = 0xffu;
+    if (delta.x != 0) corners &= delta.x > 0 ? 0x55u : 0xaau;
+    if (delta.y != 0) corners &= delta.y > 0 ? 0x33u : 0xccu;
+    if (delta.z != 0) corners &= delta.z > 0 ? 0x0fu : 0xf0u;
+
+    int offset = 4 * (delta.x + 2 * delta.y + 4 * delta.z);
+    tap.links = offset >= 0 ? tap.links >> uint(offset) : tap.links << uint(-offset);
+    tap.corners = corners;
+}
+
 void rtGatherSurfaceTaps(vec3 point, ivec3 cameraCell, vec3 geometryNormal,
-                         ivec3 base, RtLinkBits links, bool forceCheck,
-                         out RtSurfaceTap taps[4], out bool identical) {
+                         ivec3 home, ivec3 base, RtLinkBits links, bool forceCheck,
+                         bool checkedHome, out RtSurfaceTap taps[4], out bool identical) {
     vec3 magnitude = abs(geometryNormal);
     int axis = magnitude.x >= max(magnitude.y, magnitude.z) ? 0 : (magnitude.y >= magnitude.z ? 1 : 2);
     int a = (axis + 1) % 3;
@@ -117,12 +139,17 @@ void rtGatherSurfaceTaps(vec3 point, ivec3 cameraCell, vec3 geometryNormal,
         vec2 selection = vec2(i & 1, i >> 1);
         vec2 weight = mix(1.0 - f, f, selection);
         ivec3 group = rtProbeBase(cell);
-        bool ready = rtSameLinkGroup(group);
-        RtLinkBits measured = ready ? rtSurfaceLinkWords(rtProbeLinkIndex(cell)) : RtLinkBits(0u);
-        taps[i] = RtSurfaceTap(group, measured, ready ? weight.x * weight.y : 0.0);
+        // The caller already validated this receiver's world group and loaded its links.
+        bool sameGroup = all(equal(group, base));
+        bool ready = sameGroup || rtSameLinkGroup(group);
+        RtLinkBits measured = RtLinkBits(0u);
+        if (ready) {
+            measured = all(equal(cell, home)) ? links : rtSurfaceLinkWords(rtProbeLinkIndex(cell));
+        }
+        taps[i] = RtSurfaceTap(measured, ready ? weight.x * weight.y : 0.0, 0u);
         cells[i] = cell;
         bool commonValue = measured == RtLinkBits(0u) || measured == RtLinkBits(0xffffffffu);
-        if (taps[i].weight > 0.0 && (measured != links || (!commonValue && any(notEqual(group, base)))))
+        if (taps[i].weight > 0.0 && (measured != links || (!commonValue && !sameGroup)))
             identical = false;
     }
     if (identical) return;
@@ -130,32 +157,43 @@ void rtGatherSurfaceTaps(vec3 point, ivec3 cameraCell, vec3 geometryNormal,
     // A probe can contribute from a neighbouring tap only if the short native
     // segment to this fragment is unoccluded. Two segments with a clear joint
     // cannot carry light from inside a sealed box to its exterior.
-    ivec3 home = cameraCell + ivec3(floor(point));
+    bool homeOpen = false;
+    if (!forceCheck) {
 #ifdef RT_GI_HOME_INTERIOR
-    bool homeOpen = !forceCheck && (rtHomeInteriorClear(point) || rtDirectTap(point, home, cameraCell));
-#else
-    bool homeOpen = !forceCheck && rtDirectTap(point, home, cameraCell);
+        homeOpen = rtHomeInteriorClear(point);
 #endif
+        if (!homeOpen) {
+            vec3 delta = rtTapDelta(point, home, cameraCell);
+            // The original partial-block ray uses a different floating-point
+            // expression. Reuse it only when its exact direction inputs match.
+            bool reused = checkedHome
+                && all(equal(floatBitsToUint(0.5 - fract(point)), floatBitsToUint(delta)));
+            homeOpen = reused || rtDirectTapDelta(point, delta);
+        }
+    }
     for (int i = 0; i < 4; ++i) {
         if (taps[i].weight <= 0.0) continue;
         // A clear world-space chain protects the same sealed-room property.
         // If the chain fails, the original short segment can still be clear.
         bool connected = homeOpen && rtProbeCachedCorner(home, cells[i], a, b);
-        if (!connected && !rtDirectTap(point, cells[i], cameraCell)) taps[i].weight = 0.0;
+        if (!connected && !rtDirectTap(point, cells[i], cameraCell)) {
+            taps[i].weight = 0.0;
+            continue;
+        }
+        rtAlignSurfaceTap(taps[i], base - rtProbeBase(cells[i]));
     }
 }
 
-RtWeighted rtInterpolatedLink(RtSurfaceTap taps[4], ivec3 key) {
+RtWeighted rtInterpolatedLink(RtSurfaceTap taps[4], int corner) {
     RtChannels contribution = RtChannels(0.0);
     float total = 0.0;
+    uint mask = 1u << uint(corner);
+    uint shift = 4u * uint(corner);
     for (int i = 0; i < 4; ++i) {
-        if (taps[i].weight <= 0.0) continue;
-        ivec3 entry = key - taps[i].base;
-        if (any(lessThan(entry, ivec3(0))) || any(greaterThan(entry, ivec3(1)))) continue;
-        uint bit = uint(entry.x + 2 * entry.y + 4 * entry.z);
-        RtChannels value = RtChannels((taps[i].links >> (4u * bit)) & 15u) / 15.0;
-        contribution += taps[i].weight * value;
-        total += taps[i].weight;
+        float weight = (taps[i].corners & mask) != 0u ? taps[i].weight : 0.0;
+        RtChannels value = RtChannels((taps[i].links >> shift) & 15u) / 15.0;
+        contribution += weight * value;
+        total += weight;
     }
     return RtWeighted(contribution / max(total, 0.00001), total);
 }
@@ -230,7 +268,8 @@ vec3 rtGiAtReceiver(vec3 viewPosition, vec3 normal, vec3 receiverNormal) {
     RtLinkBits links = rtSurfaceLinkWords(rtProbeLinkIndex(cell));
     ivec3 nativeCell = cell - lpvOrigin(cameraPosition);
     bool traceFromSurface = false;
-    if (lpvVoxel(nativeCell) != 0u && !lpvFullCubeGeometry(nativeCell)) {
+    bool checkedHome = lpvVoxel(nativeCell) != 0u && !lpvFullCubeGeometry(nativeCell);
+    if (checkedHome) {
         vec3 toCentre = 0.5 - fract(relative);
         float d = length(toCentre);
         RtHit hit;
@@ -239,7 +278,8 @@ vec3 rtGiAtReceiver(vec3 viewPosition, vec3 normal, vec3 receiverNormal) {
     }
     RtSurfaceTap taps[4];
     bool identical;
-    rtGatherSurfaceTaps(relative, cameraCell, receiverNormal, base, links, traceFromSurface, taps, identical);
+    rtGatherSurfaceTaps(relative, cameraCell, receiverNormal, cell, base, links,
+                         traceFromSurface, checkedHome, taps, identical);
     if (links == RtLinkBits(0u) && identical) RT_GI_EMPTY;
     vec3 f = (vec3(cameraCell - (base * 4 + 2)) + relative) * 0.25;
     vec3 lowerWeight = 1.0 - f;
@@ -259,7 +299,7 @@ vec3 rtGiAtReceiver(vec3 viewPosition, vec3 normal, vec3 receiverNormal) {
         int slot = rtProbeIndex(key);
         vec3 transfer = vec3((links >> uint(4 * i)) & 15u) / 15.0;
         if (!identical) {
-            RtWeighted filtered = rtInterpolatedLink(taps, key);
+            RtWeighted filtered = rtInterpolatedLink(taps, i);
 #ifdef RT_GI_SCALAR_ONLY
             transfer = vec3(filtered.x);
             float confidence = smoothstep(0.0, 0.25, filtered.y);

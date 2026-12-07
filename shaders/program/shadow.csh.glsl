@@ -20,7 +20,7 @@ void main() {
     }
     if (isEyeInWater == 1 && face < wmCellCount) {
         imageStore(colorimg5, waterPlantAddress(face), uvec4(0u));
-        if (face < 3 * wmColumns + 16)
+        if (face < 4 * wmColumns + wmWaterGroupCount)
             imageStore(colorimg5, waterPlantAddress(wmCellCount + face), uvec4(0u));
     }
     if (face == 0) imageStore(colorimg5, ivec2(25, imageSize(colorimg5).y - 1), uvec4(uint(frameCounter) + 1u));

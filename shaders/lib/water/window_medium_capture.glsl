@@ -35,18 +35,39 @@ void captureWindowMedium() {
     ivec3 c = owner + wmShape/2;
     if (!wmInside(c)) return;
     if (fluid) imageAtomicOr(colorimg5,waterPlantAddress(wmWaterGroup(c.xz>>4)),1u);
+    uint flatVote = 0u;
     if (fluid && n.y>0.5) {
-        imageAtomicMax(colorimg5,waterPlantAddress(wmCellCount+wmColumns+wmColumn(c)),uint(c.y+1));
+        // Keep the owner Y as the primary ordering. The old window test only
+        // consumes that integer. Track both extrema of matching flat triangles.
+        uint record = uint(c.y + 1) << 11u;
+        vec3 height = vec3(gNativePosition[0].y, gNativePosition[1].y, gNativePosition[2].y) - float(owner.y);
+        float low = min(height.x, min(height.y, height.z));
+        float high = max(height.x, max(height.y, height.z));
+        if (n.y > 0.999 && low > 0.0 && high <= 1.001 && high - low < 0.015) {
+            flatVote = wmCornerVote(owner, 1);
+            if (flatVote != 0u) {
+                uint lower = uint(floor(clamp(low, 0.0, 1.0) * float(wmWaterFractionMask)));
+                uint upper = uint(ceil(clamp(high, 0.0, 1.0) * float(wmWaterFractionMask)));
+                // Reverse the fraction for atomicMax while keeping owner Y first.
+                uint minimum = record | wmWaterFlatBit | (wmWaterFractionMask - lower);
+                imageAtomicMax(colorimg5, waterPlantAddress(wmWaterTopMinimum(wmColumn(c))), minimum);
+                record |= wmWaterFlatBit | upper;
+            }
+        }
+        imageAtomicMax(colorimg5, waterPlantAddress(wmWaterTop(wmColumn(c))), record);
     }
     int axis = abs(n.x)>0.999 ? 0 : (n.y>0.999 ? 1 : (abs(n.z)>0.999 ? 2 : -1));
     if (axis<0) return;
-    uint vote = wmCornerVote(owner,axis);
+    uint vote = flatVote != 0u && axis == 1 ? flatVote : wmCornerVote(owner,axis);
     if (vote==0u) return;
     if (axis==1) {
         float low=min(gNativePosition[0].y,min(gNativePosition[1].y,gNativePosition[2].y))-float(owner.y);
-        if (low < (fluid ? 0.75 : 0.999)) return;
-        if (!fluid) imageAtomicMax(colorimg5,waterPlantAddress(wmCellCount+wmColumn(c)),uint(c.y+1));
-        imageAtomicOr(colorimg5,waterPlantAddress(wmSlot(c)),fluid ? vote<<4u : vote);
+        uint faces = flatVote << wmWaterFlatVoteShift;
+        if (low >= (fluid ? 0.75 : 0.999)) {
+            if (!fluid) imageAtomicMax(colorimg5,waterPlantAddress(wmCellCount+wmColumn(c)),uint(c.y+1));
+            faces |= fluid ? vote << 4u : vote;
+        }
+        if (faces != 0u) imageAtomicOr(colorimg5,waterPlantAddress(wmSlot(c)),faces);
     } else if (fluid && abs(p[axis]-round(p[axis]))<0.001) {
         float planeInCell = p[axis] - float(owner[axis]);
         if (abs(planeInCell)>0.001 && abs(planeInCell-1.0)>0.001) return;

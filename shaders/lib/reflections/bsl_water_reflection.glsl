@@ -21,6 +21,13 @@ vec4 traceBslScreenOnly(sampler2D scene, sampler2D depths, vec3 origin, vec3 nor
     vec4 rayStep = vec4(0.0);
     float distanceAlongRay = 1.2;
     float distanceStep = distanceAlongRay;
+    // An ordinary step keeps distance / step below 2.25 before refinement.
+    // Each refinement maps the ratio q to (q - 0.82) / 0.18. Applying these
+    // bounds to radius squared gives a 4.21 multiplier on ordinary steps and
+    // the smaller multipliers below after refinement. Round all bounds up;
+    // keep the original radius test for every possible hit.
+    float radiusSquaredUpper = 2.31;
+    const vec3 radiusUpperAfterRefinement = vec3(0.0207, 0.0225, 0.0230);
     if (projectRay) {
         rayStart = gbufferProjection * vec4(origin, 1.0);
         rayStep = gbufferProjection * vec4(reflectedDirection, 0.0);
@@ -51,9 +58,14 @@ vec4 traceBslScreenOnly(sampler2D scene, sampler2D depths, vec3 origin, vec3 nor
             receiver = screenToView(projected.xy, depth);
             forward = dot(receiver - origin, reflectedDirection) > 0.0;
         }
+        if (forward && projectRay) {
+            vec3 error = position - receiver;
+            if (dot(error, error) > radiusSquaredUpper) forward = false;
+        }
         float rayStride = projectRay ? distanceStep : length(stride);
         float rayDistance = projectRay ? distanceAlongRay : length(offset);
         float radius = forward ? 1.1 * pow(rayStride * pow(rayDistance, 0.11), 1.1) : 0.0;
+        float radiusUpperGrowth = 4.21;
         // A screen occluder can lie behind the reflecting point. The loose
         // search radius must never turn it into a forward reflected receiver.
         if (forward && length(position - receiver) < radius) {
@@ -80,6 +92,7 @@ vec4 traceBslScreenOnly(sampler2D scene, sampler2D depths, vec3 origin, vec3 nor
             if (projectRay) {
                 distanceAlongRay -= distanceStep;
                 distanceStep *= 0.1;
+                radiusUpperGrowth = radiusUpperAfterRefinement[refinements - 1];
             } else {
                 offset -= stride;
                 stride *= 0.1;
@@ -88,6 +101,7 @@ vec4 traceBslScreenOnly(sampler2D scene, sampler2D depths, vec3 origin, vec3 nor
         if (projectRay) {
             distanceStep *= 1.8;
             distanceAlongRay += distanceStep;
+            radiusSquaredUpper *= radiusUpperGrowth;
         } else {
             stride *= 1.8;
             offset += stride;

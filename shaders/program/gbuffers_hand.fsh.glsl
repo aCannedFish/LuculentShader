@@ -11,6 +11,7 @@ layout(location=4) out vec4 fullOut4;
  */
 
 #define FIRST_PERSON_HAND
+#define RT_GI_HOME_INTERIOR
 /*
 ================================================================================
  lib/fragment_output.glsl —— gbuffers 片元输出（片元着色器专用）

@@ -58,7 +58,7 @@ int windowRearMedium(vec3 relative) {
 #endif
     }
     int floorY=int(imageLoad(colorimg5,waterPlantAddress(wmCellCount+column)).r)-1;
-    int waterY=int(imageLoad(colorimg5,waterPlantAddress(wmCellCount+wmColumns+column)).r)-1;
+    int waterY=wmWaterOwnerHeight(imageLoad(colorimg5,waterPlantAddress(wmWaterTop(column))).r);
     if (floorY<0 || floorY>=c.y || c.y-floorY>8 || waterY>=floorY) return 0;
     ivec3 floorCell=ivec3(c.x,floorY,c.z);
     if (!wmFullFace(imageLoad(colorimg5,waterPlantAddress(wmSlot(floorCell))).r)) return 0;
