@@ -3,15 +3,15 @@
 
 // Keep the entire secondary-ray domain resident even when it is off screen.
 bool wlKeepWorldLighting(vec3 relative, float footprint) {
-    vec3 extent = isEyeInWater == 1 ? vec3(131.0, 67.0, 131.0) : vec3(35.0, 19.0, 35.0);
+    vec3 extent = vec3(35.0, 19.0, 35.0);
     return all(lessThanEqual(abs(relative) + footprint, extent));
 }
 
-// Secondary world rays may leave the view. Retain their entire capture box;
-// underwater exit rays also read the wider native water-face cache.
+// Both native water-exit geometry grids span 64 × 32 × 64 blocks.
+// Keep their receivers resident, plus areas the ordinary view can reach.
 bool wlMayShade(vec3 centre, vec3 extent) {
     vec3 support = extent + 2.0; // Tangent interpolation can cross a block edge.
-    vec3 secondaryRange = isEyeInWater == 1 ? vec3(129.0, 65.0, 129.0) : vec3(33.0, 17.0, 33.0);
+    vec3 secondaryRange = vec3(33.0, 17.0, 33.0);
     if (all(lessThanEqual(abs(centre), secondaryRange + support))) return true;
 
     // The support point furthest inside each clip plane bounds every point
