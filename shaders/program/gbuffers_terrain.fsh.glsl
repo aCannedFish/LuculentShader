@@ -210,7 +210,7 @@ void main() {
     bool recordSurface = wlDeferTerrain;
 #ifdef RT_DEFER_TERRAIN_GI
     vec3 receiver = relativeCamera + fract(cameraPosition) + normalWorld * 0.025;
-    recordSurface = recordSurface || rtGiCoverage(receiver, ivec3(floor(cameraPosition))) > 0.0;
+    recordSurface = recordSurface || rtGiMayContribute(receiver, ivec3(floor(cameraPosition)));
 #endif
 #endif
     wlPrepareTerrain(viewToAbsoluteWorld(vViewPos), normalWorld,

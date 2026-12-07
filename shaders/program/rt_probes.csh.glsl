@@ -11,6 +11,8 @@ shared uint activeProbe;
 shared float history;
 shared float angularDetail;
 shared vec3 coneAxis;
+shared vec3 coneEast;
+shared vec3 coneNorth;
 shared float coneWidth;
 shared float sampleWeights[32];
 shared vec3 rayOrigin;
@@ -81,6 +83,9 @@ bool beginProbe(ivec3 key, int index) {
         vec3 high = vec3(rtActorHigh[index].xyz) / 64.0 - relocation;
         vec3 centre = 0.5 * (low + high);
         coneAxis = dot(centre, centre) > 1e-8 ? normalize(centre) : vec3(0.0, 1.0, 0.0);
+        vec3 east = cross(vec3(0,1,0), coneAxis);
+        coneEast = dot(east,east) > 1e-8 ? normalize(east) : vec3(1,0,0);
+        coneNorth = cross(coneAxis, coneEast);
         float lowest = 1.0;
         for (int corner = 0; corner < 8; ++corner) {
             vec3 delta = mix(low, high, vec3(rtProbeCorner(corner)));
@@ -110,18 +115,23 @@ void traceProbeDirection(ivec3 key, int lane, int band) {
     if (angularDetail > 0.0) {
         // Balance a uniform sphere with a distribution concentrated on the
         // actor. Its density vanishes continuously at the edge of the cone.
+        float density;
+        float share = 1.0;
         if (band > 0) {
-            int stratum = (band - 1) * rtProbeRays + lane;
+            // Each subset spans the cone. As support fades, the last subset
+            // retires continuously and zero-weight rays need no scene query.
+            int stratum = 4 * lane + (band - 1);
             float ring = (float(stratum) + 0.5) / (4.0 * float(rtProbeRays));
-            float c = 1.0 - coneWidth * (1.0 - sqrt(ring));
+            float root = sqrt(ring);
+            float c = 1.0 - coneWidth * (1.0 - root);
             float angle = 6.2831853 * fract(float(stratum) * 0.618034 + rotation);
-            vec3 east = cross(vec3(0,1,0), coneAxis);
-            east = dot(east,east) > 1e-8 ? normalize(east) : vec3(1,0,0);
-            vec3 north = cross(coneAxis,east);
-            ray = coneAxis * c + (east * cos(angle) + north * sin(angle)) * sqrt(max(1.0-c*c,0.0));
+            ray = coneAxis * c + (coneEast * cos(angle) + coneNorth * sin(angle)) * sqrt(max(1.0-c*c,0.0));
+            density = root / coneWidth;
+            share = clamp(4.0 * angularDetail - float(band - 1), 0.0, 1.0);
+        } else {
+            density = max(0.0, dot(ray,coneAxis) - (1.0-coneWidth)) / (coneWidth*coneWidth);
         }
-        float density = max(0.0, dot(ray,coneAxis) - (1.0-coneWidth)) / (coneWidth*coneWidth);
-        weight = (band == 0 ? 1.0 : angularDetail) / (1.0 + 16.0 * angularDetail * density);
+        weight = share / (1.0 + 16.0 * angularDetail * density);
     }
     sampleWeights[lane] = weight;
     RtHit hit;
@@ -189,7 +199,7 @@ void main() {
     barrier();
     if (activeProbe == 0u) return;
     vec4 positive = vec4(0.0), negative = vec4(0.0), moments = vec4(0.0);
-    int bands = angularDetail > 0.0 ? 5 : 1;
+    int bands = 1 + int(ceil(4.0 * angularDetail));
     for (int band = 0; band < bands; ++band) {
         if (lane < rtProbeRays) traceProbeDirection(key, lane, band);
         barrier();

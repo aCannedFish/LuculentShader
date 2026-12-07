@@ -170,9 +170,17 @@ vec3 rtGiKnotSupport(vec3 cameraFromKnot) {
 
 // The opaque raster pass only needs the coverage to decide whether to
 // publish its terrain inputs; it does not consume the probe corner weights.
-float rtGiCoverage(vec3 relative, ivec3 cameraCell) {
-    bool interior;
-    return rtGiCoverage(relative, cameraCell, interior);
+bool rtGiMayContribute(vec3 relative, ivec3 cameraCell) {
+    ivec3 first = (rtProbeBase(cameraCell) - rtProbeCount / 2) * 4 + 2;
+    vec3 grid = vec3(cameraCell - first) + relative;
+    vec3 extent = vec3(rtProbeCount * 4);
+    // The two smoothstep ramps are positive only inside their open intervals.
+    // At the exact handoff the previous support alone is active.
+    vec3 phase = (vec3((cameraCell - 2) & 3) + fract(cameraPosition)) * 0.25;
+    vec3 blend = smoothstep(0.0, 1.0, phase);
+    vec3 lo = mix(vec3(0.0), vec3(4.0), greaterThanEqual(blend, vec3(1.0)));
+    vec3 hi = mix(extent - 4.0, extent, greaterThan(blend, vec3(0.0)));
+    return all(greaterThan(grid,lo)) && all(lessThan(grid,hi));
 }
 
 // The geometric normal chooses the start of the ray. The shaded normal only
