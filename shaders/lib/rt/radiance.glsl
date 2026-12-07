@@ -72,13 +72,16 @@ vec3 rtOutgoing(RtHit hit, vec3 position, vec3 sunVisibility) {
 // Light a native mirror hit with the primary surface's diffuse model. The
 // world hit supplies geometry, lightmap levels and the live material emission.
 vec3 rtWaterMirrorOutgoing(RtHit hit, vec3 position, sampler2D depths) {
+    // Match the visible terrain when the reflected receiver leaves the screen.
+    bool terrain = !hit.glass && (rtTriangles[hit.triangle].flags & 1u) == 0u;
+    float directGain = terrain ? surfaceDirectLightGain : 1.0;
     vec2 lightmap = hit.light.xy * (15.0 / 16.0) + (0.5 / 16.0);
     samplingWaterCaster = true;
     vec3 ambient = surfaceAmbient(lightmap, 1.0);
     samplingWaterCaster = false;
 #if ENABLE_COLOURED_LIGHTING == 1
     vec3 local = wlSurface(position + floor(cameraPosition), hit.normal) * COLOURED_LIGHT_INTENSITY;
-    ambient += local - blockLightRadiance(lightmap);
+    ambient += local * directGain - blockLightRadiance(lightmap);
 #endif
     vec3 direct = vec3(0.0);
 #if SIMPLE_DIMENSION == 0
@@ -89,7 +92,7 @@ vec3 rtWaterMirrorOutgoing(RtHit hit, vec3 position, sampler2D depths) {
     if (daylight > 0.0) {
         direct = getSunLightColor() * max(dot(normal, normalize(sunPosition)), 0.0)
             + getMoonLightColor() * max(dot(normal, normalize(moonPosition)), 0.0);
-        direct *= daylight * rtSunVisibility(hit, position, depths);
+        direct *= daylight * rtSunVisibility(hit, position, depths) * directGain;
     }
 #else
     ambient += dimensionAmbient(hit.normal) * AMBIENT_STRENGTH;

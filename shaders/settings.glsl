@@ -53,6 +53,9 @@ const float drynessHalflife = 160.0;
 #define MATERIAL_REFLECTION_STEPS 32 // [16 24 32 48]
 #define MATERIAL_GLOSS_ROUGHNESS 0.35 // [0.35 0.45 0.55 0.65]
 #define MATERIAL_ANISOTROPY 0.6 // [0.0 0.3 0.6 0.8]
+// Terrain's direct lobes have their own grading before HDR composition.
+const float surfaceDirectLightGain = 1.25;
+const float surfaceDirectGlossGain = 1.40;
 #define POM_QUALITY 0 // [0 1 2 3]
 #define POM_DISTANCE 16.0 // [16.0 32.0 48.0 64.0]
 #define ORE_GLOW_STRENGTH 0.8 // [0.0 0.4 0.8 1.2 1.6]

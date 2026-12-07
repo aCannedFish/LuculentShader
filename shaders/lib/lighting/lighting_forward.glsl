@@ -204,7 +204,7 @@ vec3 surfaceAmbientAt(vec2 lmCoord, float occlusion, vec3 normalView, vec3 viewP
 
 // shadowFactor 为日月光的 RGB 传递：彩色玻璃染色，发光方块照亮自身投影。
 vec3 computeSurfaceLighting(vec3 albedo, vec3 normalView, vec2 lmCoord,
-                           vec3 shadowFactor, float occlusion, vec3 viewPosition) {
+                           vec3 shadowFactor, float occlusion, vec3 viewPosition, float directGain) {
 #if SIMPLE_DIMENSION != 0
     vec3 dimensionFill = surfaceAmbientAt(lmCoord, occlusion, normalView, viewPosition);
 #ifdef LUCULENT_CAPTURE_INDIRECT
@@ -230,8 +230,13 @@ vec3 computeSurfaceLighting(vec3 albedo, vec3 normalView, vec2 lmCoord,
 #ifdef LUCULENT_CAPTURE_INDIRECT
     surfaceIndirectRadiance *= albedo;
 #endif
-    vec3 illumination = ambient + direct * shadowFactor * directVisibility;
+    vec3 illumination = ambient + direct * shadowFactor * directVisibility * directGain;
     return albedo * illumination;
+}
+
+vec3 computeSurfaceLighting(vec3 albedo, vec3 normalView, vec2 lmCoord,
+                           vec3 shadowFactor, float occlusion, vec3 viewPosition) {
+    return computeSurfaceLighting(albedo, normalView, lmCoord, shadowFactor, occlusion, viewPosition, 1.0);
 }
 
 vec3 computeSurfaceLighting(vec3 albedo, vec3 normalView, vec2 lmCoord,

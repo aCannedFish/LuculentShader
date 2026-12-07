@@ -21,7 +21,8 @@ float lpvSourceEnergy(float distance, float emission) {
 
 vec3 lpvBlockLight(vec3 viewPosition, vec3 normalView, vec3 nativeRadiance) {
 #if defined(WL_TERRAIN_RECEIVER) && ENABLE_COLOURED_LIGHTING == 1
-    return mix(nativeRadiance, wlTerrainIrradiance, COLOURED_LIGHT_INTENSITY);
+    vec3 captured = wlTerrainIrradiance * surfaceDirectLightGain;
+    return mix(nativeRadiance, captured, COLOURED_LIGHT_INTENSITY);
 #else
     vec3 normal = normalize(mat3(gbufferModelViewInverse) * normalView);
     vec3 world = (gbufferModelViewInverse * vec4(viewPosition, 1.0)).xyz + cameraPosition;

@@ -151,13 +151,14 @@ vec3 pbrDirectGloss(SurfaceMaterial m, vec3 normal, vec3 position, vec2 uv,
             solar *= daylight * cloudProjectedShadow(viewToAbsoluteWorld(position),
                 normalize(mat3(gbufferModelViewInverse) * getLightDirView()));
     }
+    solar *= surfaceDirectGlossGain;
 #ifdef WL_RECORD_TERRAIN_LIGHT
     if (wlDeferTerrain) {
         wlDeferredTangent = normalize(mat3(gbufferModelViewInverse) * tangent);
         return solar;
     }
 #endif
-    return solar + pbrLocalGloss(m, normal, tangent, position, anisotropy, reflective);
+    return solar + pbrLocalGloss(m, normal, tangent, position, anisotropy, reflective) * surfaceDirectGlossGain;
 }
 
 vec3 computePbrLighting(LabPbrMaterial pbr, vec3 normal, vec2 lightmap, vec3 shadow,
@@ -172,13 +173,15 @@ vec3 computePbrLighting(LabPbrMaterial pbr, vec3 normal, vec2 lightmap, vec3 sha
         fraction = mix(vec3(1.0), (1.0 - 0.85 * m.metallic)
             * (1.0 - materialFresnel(m.f0, dot(normal, view))), strength);
     }
-    vec3 direct = pbrDirectGloss(m, normal, position, uv, lightmap, shadow, reflective) * strength;
+    SurfaceMaterial directMaterial = m;
+    directMaterial.roughness = materialDirectRoughness(sqrt(max(pbr.roughness, 0.0)));
+    vec3 direct = pbrDirectGloss(directMaterial, normal, position, uv, lightmap, shadow, reflective) * strength;
     vec3 effectiveDiffuse = pbr.albedo * fraction;
 #ifdef WL_RECORD_TERRAIN_LIGHT
     wlDeferredDiffuse = effectiveDiffuse;
 #endif
     vec3 diffuse = computeSurfaceLighting(effectiveDiffuse, normal, lightmap, shadow,
-        occlusion * pbr.ao, position);
+        occlusion * pbr.ao, position, surfaceDirectLightGain);
     vec3 environment = vec3(0.0);
     if (reflective) {
         vec3 direction = normalize(mat3(gbufferModelViewInverse) * normal);

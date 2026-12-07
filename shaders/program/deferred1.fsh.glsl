@@ -74,7 +74,7 @@ vec3 wlTerrainLightCorrection(ivec2 pixel, out vec3 indirectCorrection, out vec3
         vec4 physical = texelFetch(colortex14, pixel, 0);
         SurfaceMaterial material;
         material.f0 = physical.rgb;
-        material.roughness = max(physical.a, MATERIAL_GLOSS_ROUGHNESS);
+        material.roughness = materialDirectRoughness(physical.a);
         material.metallic = max(texelFetch(colortex2, pixel, 0).a, 0.0);
         vec3 view = normalize(mat3(gbufferModelViewInverse) * -p.position);
         bool reflective = ENABLE_MATERIAL_REFLECTIONS == 1 && MATERIAL_REFLECTION_STRENGTH > 0.0
@@ -84,13 +84,14 @@ vec3 wlTerrainLightCorrection(ivec2 pixel, out vec3 indirectCorrection, out vec3
             receivers, weights, true, reflective, diffuseCorrection);
         local = max(local + diffuseCorrection, vec3(0.0));
         if (reflective) {
+            material.roughness = max(physical.a, MATERIAL_GLOSS_ROUGHNESS);
             environment = local * materialSurfaceWeight(material, physical.a, dot(p.normal, view));
             environment *= MATERIAL_REFLECTION_STRENGTH;
-            highlight *= MATERIAL_REFLECTION_STRENGTH;
+            highlight *= MATERIAL_REFLECTION_STRENGTH * surfaceDirectGlossGain;
         }
     }
 #endif
-    vec3 increase = local * (COLOURED_LIGHT_INTENSITY * p.localAo);
+    vec3 increase = local * (COLOURED_LIGHT_INTENSITY * p.localAo * surfaceDirectLightGain);
     float floorDirect = min(max(luma(increase), 0.0), p.floorValue);
     vec3 bounce = vec3(0.0);
 #if GI_QUALITY > 0

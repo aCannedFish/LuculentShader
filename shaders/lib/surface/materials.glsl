@@ -8,6 +8,12 @@ struct SurfaceMaterial {
     float metallic;
 };
 
+// A narrower bound for actual emitters allows polished LabPBR surfaces to
+// retain smaller highlights. Reflected environment lobes keep their own floor.
+float materialDirectRoughness(float authoredRoughness) {
+    return max(authoredRoughness, MATERIAL_GLOSS_ROUGHNESS * 0.8);
+}
+
 // Smooth mirrors retain the emitter image. Rough surfaces use its integrated
 // point-light lobe; the two representations must share one energy budget.
 float materialAnalyticEmitterWeight(float roughness) {
