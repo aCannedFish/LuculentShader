@@ -143,6 +143,7 @@ SIMPLE_VARYING float vCaster;
 SIMPLE_VARYING vec3 gNativePosition;
 
 flat out int gViewOccluder;
+flat out ivec3 gWindowMediumOwner;
 
 void main() {
     gViewOccluder = int(isOpaqueTerrainStage() && !isCutoutTerrainStage());
@@ -205,6 +206,7 @@ void main() {
     gNativePosition = (shadowModelViewInverse * modelViewMatrix * vec4(position, 1.0)).xyz
         + fract(cameraPosition);
     vCasterLight = clamp(vec2(vaUV2) / 240.0, 0.0, 1.0);
+    gWindowMediumOwner = ivec3(floor(gNativePosition + at_midBlock.xyz / 64.0));
     vColor = vaColor;
     if (vColor.a < 0.1) {
         vColor.a = 1.0;

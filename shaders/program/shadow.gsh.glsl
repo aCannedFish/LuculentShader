@@ -14,6 +14,7 @@ in vec2 gCasterLight[];
 in float gCaster[];
 in vec3 gNativePosition[];
 flat in int gViewOccluder[];
+flat in ivec3 gWindowMediumOwner[];
 
 out vec2 vTexCoord;
 out vec4 vColor;
@@ -86,12 +87,15 @@ void wlCaptureEmittingPoint() {
     atomicMax(wlEmitAnchorWord(slot), anchor);
 }
 
+#include "/lib/water/window_medium_capture.glsl"
+
 void main() {
     // Enchantment glint is a colour overlay on an existing actor surface.
     // Its SRC_COLOR/ONE blend must not replace opaque depth/material records.
     if ((isActorStage())
         && (shadowGlintTexture(gaux4) || shadowGlintTexture(colortex14))) return;
     wlCaptureEmittingPoint();
+    captureWindowMedium();
     rtCaptureTriangle();
     capturePlantWaterSurface();
     for (int i = 0; i < 3; ++i) {

@@ -1,5 +1,6 @@
 #include "/lib/lighting/local_volume.glsl"
 #include "/lib/water_plant_surface.glsl"
+#include "/lib/water/window_medium_grid.glsl"
 layout(local_size_x=256) in;
 // Two plant columns per invocation. The largest lighting volume needs a longer dispatch.
 #if (ENABLE_COLOURED_LIGHTING == 1 || GI_QUALITY > 0) && COLOURED_VOLUME_SIZE == 96
@@ -16,6 +17,11 @@ void main() {
     if (isEyeInWater != 1 && face < waterPlantCells / 2) {
         imageStore(colorimg5, waterPlantAddress(face), uvec4(0u));
         imageStore(colorimg5, waterPlantAddress(face + waterPlantCells / 2), uvec4(0u));
+    }
+    if (isEyeInWater == 1 && face < wmCellCount) {
+        imageStore(colorimg5, waterPlantAddress(face), uvec4(0u));
+        if (face < 3 * wmColumns + 16)
+            imageStore(colorimg5, waterPlantAddress(wmCellCount + face), uvec4(0u));
     }
     if (face == 0) imageStore(colorimg5, ivec2(25, imageSize(colorimg5).y - 1), uvec4(uint(frameCounter) + 1u));
 #endif

@@ -12,6 +12,10 @@ layout(location=0) out vec4 result;
 uniform sampler2D colortex0;
 uniform sampler2D colortex7;
 in vec3 vRiverScatter;
+uniform sampler2D colortex4;
+#include "/lib/atmosphere/volume_resolution.glsl"
+#include "/lib/water/water_shafts_filter.glsl"
+#include "/lib/surface/transparency.glsl"
 uniform sampler2D colortex8;
 uniform sampler2D colortex10;
 uniform sampler2D depthtex0;
@@ -169,6 +173,25 @@ void main() {
         vec3 direction = reflect(incident, n);
         reflection = windowReflection(position + n * 0.007, n, direction, sky, roughness, submerged,
                                       mediumLight);
+    }
+    if (isEyeInWater==1 && !waterInFront) {
+        vec4 air=texelFetch(colortex7,pixel,0);
+        if (air.a<=-1.0) {
+            // Sum internal reflections in the measured parallel slab. At a
+            // totally reflecting back face the transmitted radiance is zero.
+            float rearF=clamp(-air.a-1.0,0.0,1.0);
+            vec3 a=exp(-optical.rgb);
+            vec3 denominator=max(1.0-f*rearF*a*a,vec3(.00001));
+            vec3 transmission=(1.0-f)*(1.0-rearF)*a/denominator;
+            vec3 reflectionWeight=f+(1.0-f)*(1.0-f)*rearF*a*a/denominator;
+            vec3 atGlass=transmission*air.rgb+reflectionWeight*reflection;
+            vec3 corrected=riverVolume(atGlass,vRiverScatter,length(position))+sampleWaterShafts(uv,length(position));
+            float front=texelFetch(depthtex0,pixel,0).r;
+            if (front<.999999 && -screenToView(uv,front).z<glass.b-.02)
+                corrected=applyTransparentLayer(corrected,waterScreenLayer(uv));
+            result=vec4(corrected,scene.a);
+            return;
+        }
     }
     vec3 frontTransfer = vec3(1.0);
     vec3 foregroundScatter = vec3(0.0);
