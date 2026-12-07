@@ -56,8 +56,9 @@ layout(rgba16f) uniform readonly image2D rtTerrainIndirectImage;
 #if (ENABLE_COLOURED_LIGHTING == 1 || GI_QUALITY > 0) && DEBUG_VIEW == 0
 // Compose deferred terrain radiance before AO, sky and the reflected source
 // are resolved. Recover the navigation-floor correction once for both terms.
-vec3 wlTerrainLightCorrection(ivec2 pixel, out vec3 indirectCorrection) {
+vec3 wlTerrainLightCorrection(ivec2 pixel, out vec3 indirectCorrection, out vec3 terrainPlane) {
     WlLateTerrain p = wlReadTerrain(texelFetch(colortex8, pixel, 0), texelFetch(colortex10, pixel, 0));
+    terrainPlane = p.geometric;
     vec3 local = vec3(0.0);
     vec3 environment = vec3(0.0);
     vec3 highlight = vec3(0.0);
@@ -127,10 +128,11 @@ void main() {
     bool viewmodel = depth != preHandDepth;
     float ambientVisibility = 1.0;
     vec3 indirectCorrection = vec3(0.0);
+    vec3 terrainPlane = vec3(0.0);
 #if (ENABLE_COLOURED_LIGHTING == 1 || GI_QUALITY > 0) && DEBUG_VIEW == 0
     float baseTag = viewmodel ? worldSource.a : opaque.a;
     if (wlHasTerrainLight(baseTag)) {
-        vec3 localDelta = wlTerrainLightCorrection(ivec2(gl_FragCoord.xy), indirectCorrection);
+        vec3 localDelta = wlTerrainLightCorrection(ivec2(gl_FragCoord.xy), indirectCorrection, terrainPlane);
         worldSource.rgb += localDelta;
         worldSource.a -= wlTerrainTagOffset;
         if (!viewmodel) {
@@ -144,8 +146,16 @@ void main() {
     indirect.rgb = max(indirect.rgb + indirectCorrection, vec3(0.0));
     if (preHandDepth < 0.999999 && indirect.a > 0.5
         && any(greaterThan(indirect.rgb, vec3(0.00001)))) {
-        vec3 receiverNormal = viewmodel ? aoGeometricNormal(ivec2(gl_FragCoord.xy), screenToView(uv, preHandDepth))
-            : decodeNormal(texelFetch(colortex1, ivec2(gl_FragCoord.xy), 0).rg);
+        // The prepass measures obscurance on the geometric plane. Reuse the
+        // terrain plane for the resolve so normal maps cannot split that plane.
+        vec3 receiverNormal;
+        if (dot(terrainPlane, terrainPlane) > 0.5) {
+            receiverNormal = mat3(gbufferModelView) * terrainPlane;
+        } else if (viewmodel) {
+            receiverNormal = aoGeometricNormal(ivec2(gl_FragCoord.xy), screenToView(uv, preHandDepth));
+        } else {
+            receiverNormal = decodeNormal(texelFetch(colortex1, ivec2(gl_FragCoord.xy), 0).rg);
+        }
         ambientVisibility = resolveAmbientVisibility(ivec2(gl_FragCoord.xy), preHandDepth,
             receiverNormal, max(0.0, indirect.a - 1.0));
         worldSource.rgb = applyAmbientOcclusion(worldSource.rgb, indirect.rgb, ambientVisibility);

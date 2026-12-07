@@ -24,17 +24,38 @@ vec3 prefilterBloom(sampler2D source, vec2 uv) {
 #if ENABLE_BLOOM == 0
     return vec3(0.0);
 #elif BLOOM_RESOLUTION == 0
-    vec2 size = vec2(viewWidth, viewHeight);
-    vec2 offset = 0.25 / bloomSize();
+    ivec2 sourceSize = textureSize(source, 0);
+    ivec2 targetSize = ivec2(bloomSize());
     vec3 sum = vec3(0.0);
-    for (int y = 0; y < 2; ++y) {
-        for (int x = 0; x < 2; ++x) {
-            vec2 tap = clamp(uv + (vec2(x, y) * 2.0 - 1.0) * offset,
-                0.5 / size, 1.0 - 0.5 / size);
-            sum += extractBloom(textureLod(source, tap, 0.0).rgb);
+    if (all(equal(sourceSize, 2 * targetSize))) {
+        vec2 size = vec2(viewWidth, viewHeight);
+        vec2 offset = 0.25 / bloomSize();
+        for (int y = 0; y < 2; ++y) {
+            for (int x = 0; x < 2; ++x) {
+                vec2 tap = clamp(uv + (vec2(x, y) * 2.0 - 1.0) * offset,
+                    0.5 / size, 1.0 - 0.5 / size);
+                sum += extractBloom(textureLod(source, tap, 0.0).rgb);
+            }
+        }
+        return sum * 0.25;
+    }
+
+    // 奇数视口的足迹会越过源纹素边界。先提取每个原生纹素的
+    // 亮部，再按覆盖面积平均，避免双线性采样在阈值前稀释光源。
+    ivec2 pixel = clamp(ivec2(uv * vec2(targetSize)), ivec2(0), targetSize - 1);
+    ivec2 lower = pixel * sourceSize;
+    ivec2 upper = lower + sourceSize;
+    ivec2 first = lower / targetSize;
+    ivec2 end = (upper + targetSize - 1) / targetSize;
+    for (int y = first.y; y < end.y; ++y) {
+        for (int x = first.x; x < end.x; ++x) {
+            ivec2 tap = ivec2(x, y);
+            ivec2 overlap = min(upper, (tap + 1) * targetSize) - max(lower, tap * targetSize);
+            float weight = float(overlap.x) * float(overlap.y);
+            sum += extractBloom(texelFetch(source, tap, 0).rgb) * weight;
         }
     }
-    return sum * 0.25;
+    return sum / (float(sourceSize.x) * float(sourceSize.y));
 #else
     return extractBloom(textureLod(source, uv, 0.0).rgb);
 #endif
