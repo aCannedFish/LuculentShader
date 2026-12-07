@@ -120,7 +120,7 @@ int rtSceneHit(vec3 origin, vec3 ray, float limit, bool lightRay, out RtHit hit)
             continue;
         }
         int bin = rtBinIndex(cell);
-        if (rtIncomplete[bin] != 0u) return RT_INCOMPLETE;
+        if ((rtBinState[bin] & rtBinOverflowBit) != 0u) return RT_INCOMPLETE;
         float crossing = min(next.x, min(next.y, next.z));
         hit.distance = min(crossing + 0.0001, limit);
         uint link = rtHeads[bin];

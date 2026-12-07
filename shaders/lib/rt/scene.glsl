@@ -7,6 +7,9 @@ const ivec3 rtGrid = rtExtent / 2;
 const int rtBinCount = 16384;
 const uint rtTriangleLimit = 98304u;
 const uint rtLinkLimit = 393216u;
+const uint rtBinOverflowBit = 1u;
+const uint rtBinLinkShift = 9u;
+const float rtCellInteriorMargin = 0.006;
 
 #include "/lib/material/glass.glsl"
 
@@ -42,7 +45,9 @@ layout(std430, binding = 0) buffer RtScene {
     uint rtOverflow;
     uint rtMacro[256];
     uint rtHeads[rtBinCount];
-    uint rtIncomplete[rtBinCount];
+    // Bit zero records index overflow. Bits one through eight record the
+    // inset block interiors. The remaining bits count the registered links.
+    uint rtBinState[rtBinCount];
     uvec2 rtLinks[393216];
     // Runtime-sized records keep driver reflection independent of triangle capacity.
     RtTriangle rtTriangles[];

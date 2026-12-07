@@ -6,22 +6,36 @@
 #define LUCULENT_BSL_WATER_REFLECTION
 
 vec4 traceBslScreenOnly(sampler2D scene, sampler2D depths, vec3 origin, vec3 normal,
-                           out vec3 receiverPosition) {
+                        bool projectRay, out vec3 receiverPosition) {
     receiverPosition = origin;
     vec3 reflectedDirection = normalize(reflect(normalize(origin), normalize(normal)));
     vec3 stride = reflectedDirection * 1.2;
     vec3 offset = stride;
     int refinements = 0;
+    // A wet mirror walks a straight ray. In a perspective projection its
+    // homogeneous coordinates are an affine function of ray distance.
+    // Keep the original route for projection layouts outside the wet test.
+    projectRay = projectRay && gbufferProjection[3].xy == vec2(0.0)
+        && gbufferProjection[3].w == 0.0;
+    vec4 rayStart = vec4(0.0);
+    vec4 rayStep = vec4(0.0);
+    float distanceAlongRay = 1.2;
+    float distanceStep = distanceAlongRay;
+    if (projectRay) {
+        rayStart = gbufferProjection * vec4(origin, 1.0);
+        rayStep = gbufferProjection * vec4(reflectedDirection, 0.0);
+    }
+    vec2 texel = 0.5 / vec2(textureSize(depths, 0));
 
     for (int iteration = 0; iteration < 40; ++iteration) {
-        vec3 position = origin + offset;
-        vec4 clip = gbufferProjection * vec4(position, 1.0);
+        vec3 position = origin + (projectRay ? reflectedDirection * distanceAlongRay : offset);
+        vec4 clip = projectRay ? rayStart + rayStep * distanceAlongRay
+                               : gbufferProjection * vec4(position, 1.0);
         if (abs(clip.w) < 1e-7) break;
         vec3 projected = clip.xyz / clip.w * 0.5 + 0.5;
         if (projected.z < 0.0 || projected.z > 1.0
             || any(lessThan(projected.xy, vec2(-0.02)))
             || any(greaterThan(projected.xy, vec2(1.02)))) break;
-        vec2 texel = 0.5 / vec2(textureSize(depths, 0));
         vec2 sourceUv = clamp(projected.xy, texel, 1.0 - texel);
         bool extended = any(lessThan(projected.xy, vec2(0.0)))
             || any(greaterThan(projected.xy, vec2(1.0)));
@@ -29,12 +43,20 @@ vec4 traceBslScreenOnly(sampler2D scene, sampler2D depths, vec3 origin, vec3 nor
         float depth = textureLod(depths, sourceUv, 0.0).r;
         // Clear depth is not a surface. Keep its reconstruction finite, then
         // reject it before refinement rather than treating the far plane as land.
-        vec3 receiver = screenToView(projected.xy, min(depth, 0.999999));
-        float radius = 1.1 * pow(length(stride) * pow(length(offset), 0.11), 1.1);
+        bool forward = false;
+        vec3 receiver = vec3(0.0);
+        if (depth < 0.999999) {
+            // Reconstruct the receiver with the same jittered depth transform
+            // used by the rest of the renderer and the legacy reflection.
+            receiver = screenToView(projected.xy, depth);
+            forward = dot(receiver - origin, reflectedDirection) > 0.0;
+        }
+        float rayStride = projectRay ? distanceStep : length(stride);
+        float rayDistance = projectRay ? distanceAlongRay : length(offset);
+        float radius = forward ? 1.1 * pow(rayStride * pow(rayDistance, 0.11), 1.1) : 0.0;
         // A screen occluder can lie behind the reflecting point. The loose
         // search radius must never turn it into a forward reflected receiver.
-        if (depth < 0.999999 && dot(receiver - origin, reflectedDirection) > 0.0
-            && length(position - receiver) < radius) {
+        if (forward && length(position - receiver) < radius) {
             refinements++;
             if (refinements == 4) {
                 vec4 colour = textureLod(scene, sourceUv, 0.0);
@@ -55,13 +77,28 @@ vec4 traceBslScreenOnly(sampler2D scene, sampler2D depths, vec3 origin, vec3 nor
                 // C6 alpha marks world geometry; zero denotes the sky.
                 return vec4(colour.rgb, colour.a > 0.5 ? coverage : 0.0);
             }
-            offset -= stride;
-            stride *= 0.1;
+            if (projectRay) {
+                distanceAlongRay -= distanceStep;
+                distanceStep *= 0.1;
+            } else {
+                offset -= stride;
+                stride *= 0.1;
+            }
         }
-        stride *= 1.8;
-        offset += stride;
+        if (projectRay) {
+            distanceStep *= 1.8;
+            distanceAlongRay += distanceStep;
+        } else {
+            stride *= 1.8;
+            offset += stride;
+        }
     }
     return vec4(0.0);
+}
+
+vec4 traceBslScreenOnly(sampler2D scene, sampler2D depths, vec3 origin, vec3 normal,
+                       out vec3 receiverPosition) {
+    return traceBslScreenOnly(scene, depths, origin, normal, false, receiverPosition);
 }
 
 #ifndef RT_STREAM_FORWARD
@@ -70,11 +107,11 @@ vec4 traceBslScreenOnly(sampler2D scene, sampler2D depths, vec3 origin, vec3 nor
 // Resolve any missing screen coverage against the submitted world geometry.
 // The caller applies air scattering from the reflected surface to the water.
 vec4 traceGlossyWorld(sampler2D scene, sampler2D depths, vec3 origin, vec3 normal,
-                     float angularWidth, out vec3 receiver) {
+                     float angularWidth, bool projectRay, out vec3 receiver) {
     vec4 screen = vec4(0.0);
     receiver = origin;
 #if RT_VIEW != 2
-    screen = traceBslScreenOnly(scene, depths, origin, normal, receiver);
+    screen = traceBslScreenOnly(scene, depths, origin, normal, projectRay, receiver);
 #endif
     if (screen.a > 0.995) return screen;
     vec3 ray = normalize(mat3(gbufferModelViewInverse) * reflect(normalize(origin), normalize(normal)));
@@ -97,6 +134,11 @@ vec4 traceGlossyWorld(sampler2D scene, sampler2D depths, vec3 origin, vec3 norma
     vec3 worldReceiver = (gbufferModelView * vec4(pos - fract(cameraPosition), 1.0)).xyz;
     receiver = mix(worldReceiver, receiver, screen.a);
     return vec4(mix(colour, screen.rgb, screen.a), 1.0);
+}
+
+vec4 traceGlossyWorld(sampler2D scene, sampler2D depths, vec3 origin, vec3 normal,
+                     float angularWidth, out vec3 receiver) {
+    return traceGlossyWorld(scene, depths, origin, normal, angularWidth, false, receiver);
 }
 
 vec4 traceBslWaterReflection(sampler2D scene, sampler2D depths, vec3 origin, vec3 normal, out vec3 receiver) {

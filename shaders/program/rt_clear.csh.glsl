@@ -23,7 +23,7 @@ void main() {
     }
     if (index < 256) rtMacro[index] = 0u;
     rtHeads[index] = 0u;
-    rtIncomplete[index] = 0u;
+    rtBinState[index] = 0u;
     if (index == 0) {
         rtTriangleCount = 0u;
         rtLinkCount = 0u;

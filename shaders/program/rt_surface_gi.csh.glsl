@@ -1,6 +1,7 @@
 // Opaque terrain has already resolved its native visibility and material data.
 // Evaluate the same world-space probe visibility once for the front fragment.
 #define WL_RAW_RASTER_READ
+#define RT_GI_HOME_INTERIOR
 #include "/lib/uniforms.glsl"
 #include "/lib/core/common.glsl"
 #include "/lib/lighting/local_volume.glsl"

@@ -40,6 +40,21 @@ void rtMarkActorProbes(vec3 low, vec3 high, ivec3 cameraCell, uint geometrySigna
     }
 }
 
+// Mark the unit-cell interiors touched by a triangle's conservative bounds.
+// A face on an integer block boundary does not occupy either inset interior.
+uint rtCellInteriorMask(vec3 low, vec3 high, ivec3 bin) {
+    vec3 lower = vec3(bin * 2 - rtExtent / 2);
+    vec3 middle = lower + 1.0;
+    bvec3 firstLow = lessThanEqual(low, middle - rtCellInteriorMargin);
+    bvec3 firstHigh = greaterThanEqual(high, lower + rtCellInteriorMargin);
+    bvec3 lastLow = lessThanEqual(low, middle + 1.0 - rtCellInteriorMargin);
+    bvec3 lastHigh = greaterThanEqual(high, middle + rtCellInteriorMargin);
+    uint x = (firstLow.x && firstHigh.x ? 0x55u : 0u) | (lastLow.x && lastHigh.x ? 0xaau : 0u);
+    uint y = (firstLow.y && firstHigh.y ? 0x33u : 0u) | (lastLow.y && lastHigh.y ? 0xccu : 0u);
+    uint z = (firstLow.z && firstHigh.z ? 0x0fu : 0u) | (lastLow.z && lastHigh.z ? 0xf0u : 0u);
+    return (x & y & z) << 1u;
+}
+
 // Build lists in compute, once per captured triangle. Native geometry draws
 // only publish surface records. Reflections, shadows and GI share this index.
 void main() {
@@ -67,6 +82,8 @@ void main() {
     vec3 hi = max(tri.a, max(b, c));
 #if GI_QUALITY > 0
     if ((tri.flags & 1u) != 0u) rtMarkActorProbes(lo, hi, cameraBlock, rtMixBits(signature ^ tri.tint));
+    // Include the small barycentric tolerance used by the triangle test.
+    vec3 interiorPad = 0.0003 + 0.00004 * (abs(tri.ab) + abs(tri.ac));
 #endif
     vec3 mid = 0.5 * (lo + hi);
     ivec3 first = max(rtBin(min(mid, lo + 0.00001)), ivec3(0));
@@ -82,12 +99,21 @@ void main() {
         ivec3 macro = cell / 4;
         atomicOr(rtMacro[macro.x + 8 * (macro.y + 4 * macro.z)], 1u);
         uint link = base + i;
+        uint state = 0u;
+#if GI_QUALITY > 0
+        state = rtCellInteriorMask(lo - interiorPad, hi + interiorPad, cell);
+#endif
         if (link >= rtLinkLimit) {
-            atomicOr(rtIncomplete[bin], 1u);
+            state |= rtBinOverflowBit;
             atomicOr(rtOverflow, 1u);
         } else {
             uint prev = atomicExchange(rtHeads[bin], link + 1u);
             rtLinks[link] = uvec2(prev, id);
+#if GI_QUALITY > 0
+            // Adding a multiple of 512 leaves the occupancy and overflow bits intact.
+            atomicAdd(rtBinState[bin], 1u << rtBinLinkShift);
+#endif
         }
+        if (state != 0u) atomicOr(rtBinState[bin], state);
     }
 }

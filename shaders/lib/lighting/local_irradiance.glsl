@@ -77,6 +77,26 @@ bool rtDirectTap(vec3 point, ivec3 cell, ivec3 cameraCell) {
     return rtSceneHit(point, delta / distance, distance - 0.001, true, hit) == RT_CLEAR;
 }
 
+#ifdef RT_GI_HOME_INTERIOR
+// The receiver and its own cell centre lie in the same convex inset. The
+// entire segment is clear when the current native index covers that interior.
+bool rtHomeInteriorClear(vec3 point) {
+    vec3 fraction = fract(point);
+    if (any(lessThan(fraction, vec3(rtCellInteriorMargin)))
+            || any(greaterThan(fraction, vec3(1.0 - rtCellInteriorMargin)))) return false;
+    if (rtFrame != uint(frameCounter) + 1u || (rtOverflow & 2u) != 0u) return false;
+    ivec3 bin = rtBin(point);
+    if (!rtInGrid(bin)) return false;
+    ivec3 cell = ivec3(floor(point)) & 1;
+    uint interior = 1u << uint(1 + cell.x + 2 * cell.y + 4 * cell.z);
+    uint state = rtBinState[rtBinIndex(bin)];
+    // Preserve the original ray's incomplete result when its linked-list
+    // budget is insufficient, even if the native inset itself is empty.
+    return (state & (rtBinOverflowBit | interior)) == 0u
+        && (state >> rtBinLinkShift) <= uint(rtBinLimit);
+}
+#endif
+
 void rtGatherSurfaceTaps(vec3 point, ivec3 cameraCell, vec3 geometryNormal,
                          ivec3 base, RtLinkBits links, bool forceCheck,
                          out RtSurfaceTap taps[4], out bool identical) {
@@ -111,7 +131,11 @@ void rtGatherSurfaceTaps(vec3 point, ivec3 cameraCell, vec3 geometryNormal,
     // segment to this fragment is unoccluded. Two segments with a clear joint
     // cannot carry light from inside a sealed box to its exterior.
     ivec3 home = cameraCell + ivec3(floor(point));
+#ifdef RT_GI_HOME_INTERIOR
+    bool homeOpen = !forceCheck && (rtHomeInteriorClear(point) || rtDirectTap(point, home, cameraCell));
+#else
     bool homeOpen = !forceCheck && rtDirectTap(point, home, cameraCell);
+#endif
     for (int i = 0; i < 4; ++i) {
         if (taps[i].weight <= 0.0) continue;
         // A clear world-space chain protects the same sealed-room property.

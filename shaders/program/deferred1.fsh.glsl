@@ -189,6 +189,8 @@ void main() {
     if (billboard && preHandDepth < 0.999999) reflectionSource.a = 1.5;
     vec3 color = fillSkyBackground(opaque.rgb, uv, depth);
     vec3 drySpecularDelta = vec3(0.0);
+    vec3 dryEnvironment = vec3(0.0);
+    bool hasDryEnvironment = false;
 #if ENABLE_MATERIAL_REFLECTIONS == 1
     // C14 contains LabPBR F0 and perceptual roughness for native terrain.
     if (!viewmodel && depth < 0.999999 && sourceTag >= 8.0 && sourceTag < 16.0) {
@@ -206,6 +208,8 @@ void main() {
             vec3 weight = materialSurfaceWeight(material, physical.a, dot(normal, normalize(-position)))
                 * amount * MATERIAL_REFLECTION_STRENGTH;
             vec3 environment = materialAmbientEnvironment(worldNormal, lm, position) * ambientVisibility;
+            dryEnvironment = environment;
+            hasDryEnvironment = true;
             float confidence;
             vec3 delta = solidGlossCorrection(colortex15, depthtex2, position, normal, physical.a,
                 weight, environment, confidence) * (1.0 - getFogFactor(length(position)));
@@ -250,32 +254,40 @@ void main() {
             }
             if (wet.y > 0.015 && PUDDLE_REFLECTION_STRENGTH > 0.0) {
                 vec3 position = screenToView(uv, depth);
-                vec3 view = normalize(-position);
-                vec2 lightmap = texture(colortex2, uv).rg;
-                SurfaceMaterial original;
-                original.f0 = physical.rgb;
-                original.roughness = max(physical.a, MATERIAL_GLOSS_ROUGHNESS);
-                original.metallic = metallic;
-                vec3 oldEnvironment = materialAmbientEnvironment(worldNormal, lightmap, position)
-                    * materialSurfaceWeight(original, physical.a, dot(normal, view)) * MATERIAL_REFLECTION_STRENGTH;
-                oldEnvironment *= float(ENABLE_MATERIAL_REFLECTIONS);
-                oldEnvironment *= ambientVisibility;
-                SurfaceMaterial coating;
-                coating.f0 = vec3(0.025);
-                coating.roughness = 0.065;
-                coating.metallic = 0.0;
-                vec3 wetNormal = wetSurfaceNormal(normal, relative, wet.y, footprint, impactSlope);
-                vec3 wetWorld = normalize(mat3(gbufferModelViewInverse) * wetNormal);
-                float fresnel = 0.02 + 0.98 * pow(1.0 - max(dot(wetNormal, view), 0.0), 5.0);
-                vec3 mirror = puddleMirrorRadiance(colortex15, depthtex2, position, wetNormal);
-                vec3 tangent = mat3(gbufferModelView) * vec3(1.0, 0.0, 0.0);
-                vec3 direct = materialDirectSpecular(coating, wetNormal, position, lightmap, vec3(1.0))
-                    + pbrLocalGloss(coating, wetNormal, tangent, position, 0.0);
-                vec3 substrate = max(color - max(oldEnvironment + drySpecularDelta, vec3(0.0)), vec3(0.0));
-                vec3 coated = substrate * (1.0 - fresnel) + mirror * fresnel + direct;
                 float coatingWeight = wet.y * PUDDLE_REFLECTION_STRENGTH
                     * (1.0 - getFogFactor(length(position)));
-                color = mix(color, coated, coatingWeight);
+                // Fully fogged surfaces still retain the wet darkening. Their
+                // coating has zero weight, so its reflection cannot contribute.
+                if (coatingWeight > 0.0) {
+                    vec3 view = normalize(-position);
+                    vec2 lightmap = texture(colortex2, uv).rg;
+                    vec3 oldEnvironment = vec3(0.0);
+#if ENABLE_MATERIAL_REFLECTIONS == 1
+                    SurfaceMaterial original;
+                    original.f0 = physical.rgb;
+                    original.roughness = max(physical.a, MATERIAL_GLOSS_ROUGHNESS);
+                    original.metallic = metallic;
+                    // Both layers refer to the same native receiver. Reuse
+                    // its unweighted ambient lobe when dry gloss measured it.
+                    vec3 substrateEnvironment = hasDryEnvironment ? dryEnvironment
+                        : materialAmbientEnvironment(worldNormal, lightmap, position) * ambientVisibility;
+                    oldEnvironment = substrateEnvironment
+                        * materialSurfaceWeight(original, physical.a, dot(normal, view)) * MATERIAL_REFLECTION_STRENGTH;
+#endif
+                    SurfaceMaterial coating;
+                    coating.f0 = vec3(0.025);
+                    coating.roughness = 0.065;
+                    coating.metallic = 0.0;
+                    vec3 wetNormal = wetSurfaceNormal(normal, relative, wet.y, footprint, impactSlope);
+                    float fresnel = 0.02 + 0.98 * pow(1.0 - max(dot(wetNormal, view), 0.0), 5.0);
+                    vec3 mirror = puddleMirrorRadiance(colortex15, depthtex2, position, wetNormal);
+                    vec3 tangent = mat3(gbufferModelView) * vec3(1.0, 0.0, 0.0);
+                    vec3 direct = materialDirectSpecular(coating, wetNormal, position, lightmap, vec3(1.0))
+                        + pbrLocalGloss(coating, wetNormal, tangent, position, 0.0);
+                    vec3 substrate = max(color - max(oldEnvironment + drySpecularDelta, vec3(0.0)), vec3(0.0));
+                    vec3 coated = substrate * (1.0 - fresnel) + mirror * fresnel + direct;
+                    color = mix(color, coated, coatingWeight);
+                }
             }
         }
     }
