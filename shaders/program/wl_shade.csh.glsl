@@ -4,9 +4,16 @@
 #include "/lib/rt/world_cache.glsl"
 uniform sampler2D rtBlockAtlas;
 #include "/lib/rt/receiver_queue.glsl"
+#ifdef WL_DENSE_OPTICAL_DISPATCH
+#include "/lib/rt/dense_demand_storage.glsl"
+#endif
 layout(local_size_x = 64) in;
 // Keep the dispatch size. Independent octants of a lit tile run in parallel.
+#ifdef WL_DENSE_OPTICAL_DISPATCH
+const ivec3 workGroups = ivec3(4096, 1, 1);
+#else
 const ivec3 workGroups = ivec3(1024, 8, 1);
+#endif
 
 #if ENABLE_COLOURED_LIGHTING == 1 || GI_QUALITY > 0
 // Return the first native interface on this section of the local-light ray.
@@ -459,6 +466,27 @@ void wlShadeReceiver(uint slot, ivec3 cell, uint group, uint bank) {
     for (int k = 0; k < 6; ++k)
         wlLobes[slot * 6u + uint(k)] = wlPack(lobes[k]);
 }
+
+#ifdef WL_DENSE_OPTICAL_DISPATCH
+void main() {
+    uint record = gl_WorkGroupID.x;
+    if (!wlDenseActive() || record >= min(wlDenseState.z, wlDenseCapacity)
+        || wlDenseOptics.x != wlDenseOpaqueComplete || wlDenseOptics.y == wlDenseOpticalComplete) return;
+    uvec4 pending = wlDensePending[record];
+    if (pending.w != wlDenseState.x) return;
+    int lane = int(gl_LocalInvocationID.x);
+    if ((pending[1 + (lane >> 5)] & (1u << uint(lane & 31))) == 0u) return;
+    uint group = pending.x >> 3u;
+    int octant = int(pending.x & 7u);
+    uint bank = uint(frameCounter) & 1u;
+    ivec3 tile = wlPosition(wlLitKeys[bank * wlTileCount + group], ivec3(floor(cameraPosition)) >> 3);
+    ivec3 offset = 4 * ivec3(octant & 1, (octant >> 1) & 1, octant >> 2);
+    ivec3 cell = tile * 8 + offset + ivec3(lane & 3, (lane >> 2) & 3, lane >> 4);
+    uint slot = wlFindReceiver(cell);
+    if (slot < wlReceiverCount && wlReceiverHeight[slot] == cell.y)
+        wlShadeReceiver(slot, cell, group, bank);
+}
+#else
 // Each workgroup shades a single 4x4x4 octant. The original cell mask
 // selects exactly the same receivers in both the early and the late pass.
 void main() {
@@ -482,6 +510,7 @@ void main() {
             wlShadeReceiver(slot, cell, group, bank);
     }
 }
+#endif
 #else
 void main() {}
 #endif

@@ -6,6 +6,9 @@
 #include "/lib/rt/world_lights.glsl"
 #include "/lib/rt/receiver_queue.glsl"
 #include "/lib/rt/light_depth_blocks.glsl"
+#if SIMPLE_DIMENSION == -1
+#include "/lib/rt/dense_demand_storage.glsl"
+#endif
 layout(local_size_x = 128) in;
 const ivec3 workGroups = ivec3(8192, 1, 1);
 
@@ -43,6 +46,16 @@ bool wlHiddenForwardCell(vec3 centre) {
 void main() {
     if (ENABLE_COLOURED_LIGHTING == 0 || DEBUG_VIEW != 0) return;
     uint i = gl_GlobalInvocationID.x;
+#if SIMPLE_DIMENSION == -1
+    if (wlDenseActive() && wlDenseOptics.x != wlDenseOpaqueComplete
+        && i < min(wlDenseState.z, wlDenseCapacity)) {
+        uvec4 pending = wlDensePending[i];
+        if (pending.w == wlDenseState.x) {
+            if (pending.y != 0u) atomicOr(wlShadeMasks[pending.x].x, pending.y);
+            if (pending.z != 0u) atomicOr(wlShadeMasks[pending.x].y, pending.z);
+        }
+    }
+#endif
     if (i >= wlCounts[6]) return;
     uint slot = wlReceiverList[i];
     if ((wlFaceMasks[slot] & wlForwardReceiverBit) == 0u) return;

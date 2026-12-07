@@ -5,6 +5,11 @@
 #include "/lib/rt/receiver_queue.glsl"
 #include "/lib/rt/terrain_lighting_data.glsl"
 #include "/lib/rt/light_depth_blocks.glsl"
+#if SIMPLE_DIMENSION == -1
+#include "/lib/rt/dense_demand_storage.glsl"
+uniform sampler2D colortex14;
+shared uint wlOpaqueGroup;
+#endif
 shared uint furthest;
 layout(local_size_x = 8, local_size_y = 8) in;
 const vec2 workGroupsRender = vec2(1.0, 1.0);
@@ -54,6 +59,35 @@ void wlRequestGroupCell(ivec3 cell, uint bank) {
 
 void wlRequestFromPixel(ivec2 pixel, uint bank);
 
+#if SIMPLE_DIMENSION == -1
+// A conservative overestimate of deferred1's native polished solid rays.
+// Nether wetness is hard-zero, so there is no independent puddle path.
+void wlMarkOpaqueOptics(ivec2 pixel, ivec2 size) {
+    if (!wlDenseActive() || wlDenseState.w == 0u) return;
+    bool valid = all(equal(size, ivec2(round(vec2(viewWidth, viewHeight)))))
+        && all(equal(size, textureSize(colortex0, 0))) && all(equal(size, textureSize(depthtex0, 0)))
+        && all(equal(size, textureSize(colortex14, 0)))
+        && all(greaterThanEqual(gl_NumWorkGroups.xy * 8u, uvec2(size)));
+    if (!valid) return;
+    if (gl_LocalInvocationIndex == 0u) wlOpaqueGroup = 0u;
+    barrier();
+#if ENABLE_MATERIAL_REFLECTIONS == 1
+    if (MATERIAL_REFLECTION_STRENGTH > 0.0 && all(lessThan(pixel, size))
+        && texelFetch(depthtex0, pixel, 0).r < 0.999999) {
+        vec4 physical = texelFetch(colortex14, pixel, 0);
+        if (physical.a < 0.46 && any(greaterThan(physical.rgb, vec3(0.0))))
+            atomicOr(wlOpaqueGroup, 1u);
+    }
+#endif
+    barrier();
+    if (gl_LocalInvocationIndex == 0u) {
+        uint flags = wlOpaqueGroup;
+        if (all(equal(gl_WorkGroupID.xy, uvec2(0u)))) flags |= wlDenseOpaqueComplete;
+        if (flags != 0u) atomicOr(wlDenseOptics.x, flags);
+    }
+}
+#endif
+
 void main() {
     if (!wlDelayTerrainLight()) return;
     uint lane = gl_LocalInvocationIndex;
@@ -63,6 +97,9 @@ void main() {
     barrier();
     ivec2 pixel = ivec2(gl_GlobalInvocationID.xy);
     ivec2 size = textureSize(colortex8, 0);
+#if SIMPLE_DIMENSION == -1
+    wlMarkOpaqueOptics(pixel, size);
+#endif
     bool inside = all(lessThan(pixel, size));
     if (wlDepthExtentSupported()) {
         if (gl_LocalInvocationIndex == 0u) furthest = 0u;

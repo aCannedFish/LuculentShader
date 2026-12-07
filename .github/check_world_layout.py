@@ -118,6 +118,16 @@ def verify(root):
             for step, suffix in enumerate("abcdefghijklmn"):
                 stage = (dimension / f"prepare7_{suffix}.csh").read_text(encoding="utf8")
                 assert f"#define RT_LAVA_FIELD_STEP {step}\n" in stage
+    demand_storage = rt / "dense_demand_storage.glsl"
+    if demand_storage.is_file():
+        demand = demand_storage.read_text(encoding="utf8")
+        assert re.search(r"layout\(std430, binding = 11\) buffer DenseDemand", demand)
+        fields, demand_words = layout(demand, "DenseDemand")
+        capacity = int(re.search(r"const uint wlDenseCapacity = (\d+)u;", demand)[1])
+        assert fields["wlDensePending"][3] == capacity
+        assert fields["wlDenseProbeFrame"][3] == 2048
+        assert fields["wlDemandReceiverFrame"][3] == 1048576
+        assert int(re.search(r"(?m)^bufferObject\.11=(\d+)$", properties)[1]) == demand_words * 4
     probes = (rt / "probes.glsl").read_text(encoding="utf8")
     # A probe is one ivec4 key, six vec4 energy lobes and three vec4 moments.
     # Keep the element stride as well as the appended colour banks in the check.

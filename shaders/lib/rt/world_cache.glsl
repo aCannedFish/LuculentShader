@@ -94,7 +94,8 @@ bool wlBlockedSample(vec3 origin, vec3 delta, ivec2 axes, int bit, uvec4 masks) 
                           clamp(vec2(crossing[(axis + 1) % 3], crossing[(axis + 2) % 3]), 0.0, 1.0));
 }
 
-void wlSurfaceSamples(vec3 world, vec3 normal, out uvec4 receivers, out vec4 weights) {
+void wlGatherSurfaceSamples(vec3 world, vec3 normal, bool requireShading, out uvec4 receivers,
+                            out vec4 weights) {
     vec3 magnitude = abs(normal);
     int axis = magnitude.x >= max(magnitude.y, magnitude.z) ? 0 : (magnitude.y >= magnitude.z ? 1 : 2);
     int a = (axis + 1) % 3;
@@ -129,7 +130,8 @@ void wlSurfaceSamples(vec3 world, vec3 normal, out uvec4 receivers, out vec4 wei
         receivers[i] = wlReceiverCount;
         if (receiver < wlReceiverCount) {
             uvec4 state = wlReadHistory(receiver);
-            if (state.x == wlKey(cell) && (state.w & 0x7fffffffu) == uint(frameCounter))
+            bool current = state.x == wlKey(cell) && (state.w & 0x7fffffffu) == uint(frameCounter);
+            if (!requireShading || current)
                 receivers[i] = receiver;
         }
         masks[i] = receiver < wlReceiverCount ? wlReadFaceMasks(receiver) : 0u;
@@ -164,6 +166,10 @@ void wlSurfaceSamples(vec3 world, vec3 normal, out uvec4 receivers, out vec4 wei
         projected[target] += weights[i];
     }
     weights = projected;
+}
+
+void wlSurfaceSamples(vec3 world, vec3 normal, out uvec4 receivers, out vec4 weights) {
+    wlGatherSurfaceSamples(world, normal, true, receivers, weights);
 }
 
 // Reconstruct diffuse irradiance from the six directional lobes at each tap.

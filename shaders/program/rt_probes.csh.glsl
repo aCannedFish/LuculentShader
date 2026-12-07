@@ -4,6 +4,9 @@
 #include "/lib/rt/radiance.glsl"
 #include "/lib/rt/probes.glsl"
 #include "/lib/rt/dirty.glsl"
+#if defined(WL_PREDICT_PROBE_DEMAND) && GI_QUALITY > 0
+#include "/lib/rt/probe_receiver_demand.glsl"
+#endif
 layout(local_size_x = 32) in;
 const ivec3 workGroups = ivec3(2048, 1, 1);
 uniform int rtProbeRays;
@@ -53,11 +56,15 @@ bool beginProbe(ivec3 key, int index) {
     bool moving = length(cameraPosition - previousCameraPosition) > 0.025;
     if (dirty && moving && dot(relativeProbe, relativeProbe) > 100.0
         && ((index ^ frameCounter) & 3) != 0) return false;
+#ifndef WL_PREDICT_PROBE_DEMAND
     rtProbeSignatures[index] = signature;
+#endif
     relocation = vec3(0.0);
     ivec3 home = ivec3(floor(rayOrigin)) + rtExtent / 2;
     if (!lpvInside(home)) {
+#ifndef WL_PREDICT_PROBE_DEMAND
         rtProbes[index].key.w = 0;
+#endif
         return false;
     }
     if (lpvOpaque(lpvVoxel(home))) {
@@ -71,7 +78,9 @@ bool beginProbe(ivec3 key, int index) {
             break;
         }
         if (!moved) {
+#ifndef WL_PREDICT_PROBE_DEMAND
             rtProbes[index].key.w = 0;
+#endif
             return false;
         }
     }
@@ -143,8 +152,12 @@ void traceProbeDirection(ivec3 key, int lane, int band) {
         // to the visibility moments. Its direct glow belongs to the lava field.
         if ((rtTriangles[hit.triangle].flags & rtTriangleLavaBit) == 0u) {
             vec3 position = rayOrigin + ray * hit.distance;
+#ifdef WL_PREDICT_PROBE_DEMAND
+            wlMarkProbeReceivers(position + floor(cameraPosition), hit.normal);
+#else
             hit.light.z = 0.0;
             sampleValue.rgb = transfer * rtOutgoing(hit, position, rtSunlight(hit, position, shadowtex0)) * GI_REFLECTANCE;
+#endif
         }
         sampleValue.a = hit.distance;
     }
@@ -194,23 +207,39 @@ void storeProbeAxis(int index, int axis, vec4 positive, vec4 negative, vec4 mome
 
 void main() {
 #if GI_QUALITY > 0
+#ifdef WL_PREDICT_PROBE_DEMAND
+    if (wlCounts[0] < wlDenseMinimumSources || wlCounts[7] != 0u || isEyeInWater != 0
+        || ENABLE_COLOURED_LIGHTING == 0 || DEBUG_VIEW != 0 || RT_VIEW != 0) return;
+#endif
     int id = int(gl_WorkGroupID.x);
     ivec3 offset = ivec3(id & 15, (id >> 4) & 7, id >> 7);
     ivec3 key = ivec3(floor(cameraPosition * 0.25)) + offset - rtProbeCount / 2;
     int index = rtProbeIndex(key);
     int lane = int(gl_LocalInvocationID.x);
-    if (lane == 0) activeProbe = beginProbe(key, index) ? 1u : 0u;
+    if (lane == 0) {
+        activeProbe = beginProbe(key, index) ? 1u : 0u;
+#ifdef WL_PREDICT_PROBE_DEMAND
+        if (activeProbe == 0u) wlDenseProbeFrame[index] = uint(frameCounter) + 1u;
+#endif
+    }
     barrier();
     if (activeProbe == 0u) return;
     vec4 positive = vec4(0.0), negative = vec4(0.0), moments = vec4(0.0);
     int bands = 1 + int(ceil(4.0 * angularDetail));
     for (int band = 0; band < bands; ++band) {
         if (lane < rtProbeRays) traceProbeDirection(key, lane, band);
+#ifndef WL_PREDICT_PROBE_DEMAND
         barrier();
         if (lane < 3) accumulateProbeAxis(lane, positive, negative, moments);
         barrier();
+#endif
     }
+#ifdef WL_PREDICT_PROBE_DEMAND
+    barrier();
+    if (lane == 0) wlDenseProbeFrame[index] = uint(frameCounter) + 1u;
+#else
     if (lane < 3) storeProbeAxis(index, lane, positive, negative, moments);
     if (lane == 0) rtProbes[index].key = ivec4(key, frameCounter);
+#endif
 #endif
 }
