@@ -14,6 +14,19 @@ float materialDirectRoughness(float authoredRoughness) {
     return max(authoredRoughness, MATERIAL_GLOSS_ROUGHNESS * 0.8);
 }
 
+// Give low-reflectance dielectrics a visible direct lobe without changing
+// their authored Fresnel colour or GGX width. Rough materials receive a
+// smaller boost. The extra gain fades at grazing angles where Fresnel is
+// already strong, keeping very smooth dielectric materials from clipping.
+float materialDirectGlossGain(SurfaceMaterial material, float viewCosine) {
+    float reflectance = max(material.f0.r, max(material.f0.g, material.f0.b));
+    float dielectric = (1.0 - material.metallic)
+        * (1.0 - smoothstep(0.06, 0.16, reflectance));
+    float polish = 1.0 - smoothstep(0.30, 0.95, material.roughness);
+    float facing = smoothstep(0.08, 0.25, viewCosine);
+    return surfaceDirectGlossGain * (1.0 + dielectric * facing * (0.45 + 0.80 * polish));
+}
+
 // Smooth mirrors retain the emitter image. Rough surfaces use its integrated
 // point-light lobe; the two representations must share one energy budget.
 float materialAnalyticEmitterWeight(float roughness) {

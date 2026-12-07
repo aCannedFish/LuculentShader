@@ -151,14 +151,15 @@ vec3 pbrDirectGloss(SurfaceMaterial m, vec3 normal, vec3 position, vec2 uv,
             solar *= daylight * cloudProjectedShadow(viewToAbsoluteWorld(position),
                 normalize(mat3(gbufferModelViewInverse) * getLightDirView()));
     }
-    solar *= surfaceDirectGlossGain;
+    float glossGain = materialDirectGlossGain(m, dot(normal, view));
+    solar *= glossGain;
 #ifdef WL_RECORD_TERRAIN_LIGHT
     if (wlDeferTerrain) {
         wlDeferredTangent = normalize(mat3(gbufferModelViewInverse) * tangent);
         return solar;
     }
 #endif
-    return solar + pbrLocalGloss(m, normal, tangent, position, anisotropy, reflective) * surfaceDirectGlossGain;
+    return solar + pbrLocalGloss(m, normal, tangent, position, anisotropy, reflective) * glossGain;
 }
 
 vec3 computePbrLighting(LabPbrMaterial pbr, vec3 normal, vec2 lightmap, vec3 shadow,

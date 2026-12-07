@@ -84,10 +84,11 @@ vec3 wlTerrainLightCorrection(ivec2 pixel, out vec3 indirectCorrection, out vec3
             receivers, weights, true, reflective, diffuseCorrection);
         local = max(local + diffuseCorrection, vec3(0.0));
         if (reflective) {
+            float viewCosine = dot(p.normal, view);
+            highlight *= MATERIAL_REFLECTION_STRENGTH * materialDirectGlossGain(material, viewCosine);
             material.roughness = max(physical.a, MATERIAL_GLOSS_ROUGHNESS);
-            environment = local * materialSurfaceWeight(material, physical.a, dot(p.normal, view));
+            environment = local * materialSurfaceWeight(material, physical.a, viewCosine);
             environment *= MATERIAL_REFLECTION_STRENGTH;
-            highlight *= MATERIAL_REFLECTION_STRENGTH * surfaceDirectGlossGain;
         }
     }
 #endif
