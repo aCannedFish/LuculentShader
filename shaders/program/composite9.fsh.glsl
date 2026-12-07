@@ -18,12 +18,14 @@ void main() {
     vec3 position = waterSurfacePosition(uv, surface.a);
     vec3 reflected = reflect(normalize(position), riverNormal(surface.xy));
     bool submerged = isEyeInWater == 1;
-    if (imageLoad(colorimg1, pixel).g > 0.0) {
+    bool horizontal = imageLoad(colorimg1, pixel).g > 0.0;
+    if (horizontal) {
         // Near the horizon an unresolved wave can point a reflected ray through
         // the mean surface. Keep that ray on its original side of open water.
         vec3 up = mat3(gbufferModelView) * vec3(0.0, submerged ? -1.0 : 1.0, 0.0);
         reflected = normalize(reflected + up * max(0.0001 - dot(up, reflected), 0.0));
     }
-    vec3 colour = riverTraceScene(colortex6, position, reflected, surface.b, submerged, vRiverScatter);
+    float footprint = horizontal && !submerged ? 0.65 * smoothstep(20.0, 36.0, length(position)) : 0.0;
+    vec3 colour = riverTraceScene(colortex6, position, reflected, surface.b, submerged, vRiverScatter, footprint);
     fullOut0 = vec4(colour, 1.0);
 }
