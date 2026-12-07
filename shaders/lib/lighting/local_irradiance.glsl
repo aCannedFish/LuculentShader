@@ -136,11 +136,43 @@ RtWeighted rtInterpolatedLink(RtSurfaceTap taps[4], ivec3 key) {
     return RtWeighted(contribution / max(total, 0.00001), total);
 }
 
-float rtGiCoverage(vec3 relative, ivec3 cameraCell) {
+// The link window scrolls by four cells. At a handoff keep only the region
+// shared by both windows. Between handoffs the two overlap weights crossfade,
+// leaving usable space in each outer strip instead of fixing a smaller radius.
+float rtGiCoverage(vec3 relative, ivec3 cameraCell, out bool interior) {
+    // At least three probe intervals away all spatial and scheduling weights
+    // saturate to one, including the two corners on either side of the sample.
+    interior = all(equal(lpvShape(), rtExtent))
+            && all(lessThanEqual(abs(relative - fract(cameraPosition)), vec3(rtExtent / 2 - 12)));
+    if (interior) return 1.0;
     ivec3 first = (rtProbeBase(cameraCell) - rtProbeCount / 2) * 4 + 2;
     vec3 grid = vec3(cameraCell - first) + relative;
-    vec3 border = min(grid, vec3(rtExtent) - grid);
-    return smoothstep(0.0, 2.0, min(border.x, min(border.y, border.z)));
+    vec3 extent = vec3(rtProbeCount * 4);
+    vec3 previousBorder = min(grid, extent - grid - 4.0);
+    vec3 nextBorder = min(grid - 4.0, extent - grid);
+    vec3 phase = (vec3((cameraCell - 2) & 3) + fract(cameraPosition)) * 0.25;
+    vec3 support = mix(smoothstep(vec3(0.0), vec3(2.0), previousBorder),
+                       smoothstep(vec3(0.0), vec3(2.0), nextBorder), smoothstep(0.0, 1.0, phase));
+    return min(support.x, min(support.y, support.z));
+}
+
+// For a knot k, store the interval of camera positions relative to 4*k
+// in which both its ring slot and its native occupancy cell can be used.
+// The window scheduler uses floor(camera/4); the occupancy test locates
+// floor(4*k+2.5) within the volume centred on the integer camera cell.
+vec3 rtGiKnotSupport(vec3 cameraFromKnot) {
+    vec3 halfRing = vec3(rtProbeCount * 2);
+    vec3 halfCapture = vec3(rtExtent / 2);
+    vec3 first = max(4.0 - halfRing, 3.0 + halfCapture - vec3(lpvShape()));
+    vec3 end = min(4.0 + halfRing, 3.0 + halfCapture);
+    return smoothstep(vec3(0.0), vec3(4.0), min(cameraFromKnot - first, end - cameraFromKnot));
+}
+
+// The opaque raster pass only needs the coverage to decide whether to
+// publish its terrain inputs; it does not consume the probe corner weights.
+float rtGiCoverage(vec3 relative, ivec3 cameraCell) {
+    bool interior;
+    return rtGiCoverage(relative, cameraCell, interior);
 }
 
 // The geometric normal chooses the start of the ray. The shaded normal only
@@ -157,7 +189,8 @@ vec3 rtGiAtReceiver(vec3 viewPosition, vec3 normal, vec3 receiverNormal) {
     ivec3 cameraCell = ivec3(floor(cameraPosition));
     vec3 relative = position + fract(cameraPosition);
     ivec3 cell = cameraCell + ivec3(floor(relative));
-    float coverage = rtGiCoverage(relative, cameraCell);
+    bool interior;
+    float coverage = rtGiCoverage(relative, cameraCell, interior);
     if (coverage <= 0.0) RT_GI_EMPTY;
 
     ivec3 base = rtProbeBase(cell);
@@ -177,6 +210,13 @@ vec3 rtGiAtReceiver(vec3 viewPosition, vec3 normal, vec3 receiverNormal) {
     rtGatherSurfaceTaps(relative, cameraCell, receiverNormal, base, links, traceFromSurface, taps, identical);
     if (links == RtLinkBits(0u) && identical) RT_GI_EMPTY;
     vec3 f = (vec3(cameraCell - (base * 4 + 2)) + relative) * 0.25;
+    vec3 lowerWeight = 1.0 - f;
+    vec3 upperWeight = f;
+    if (!interior) {
+        vec3 cameraFromBase = vec3(cameraCell - base * 4) + fract(cameraPosition);
+        lowerWeight *= rtGiKnotSupport(cameraFromBase);
+        upperWeight *= rtGiKnotSupport(cameraFromBase - 4.0);
+    }
 #ifndef RT_TRANS_GI_VERTEX_GATHER
     vec3 energy = vec3(0.0);
 #endif
@@ -206,7 +246,7 @@ vec3 rtGiAtReceiver(vec3 viewPosition, vec3 normal, vec3 receiverNormal) {
             }
         }
         if (max(transfer.r, max(transfer.g, transfer.b)) <= 0.0) continue;
-        vec3 weights = mix(1.0 - f, f, vec3(corner));
+        vec3 weights = mix(lowerWeight, upperWeight, vec3(corner));
         float weight = weights.x * weights.y * weights.z;
 #ifdef RT_TRANS_GI_VERTEX_GATHER
         for (int face = 0; face < 6; ++face) {

@@ -14,7 +14,11 @@ void main() {
         rtNativeCells[cell] = 0u;
         rtEmissionTints[cell] = 0u;
     }
-    if (index < 2048) rtSceneHash[index] = 0u;
+    if (index < 2048) {
+        rtSceneHash[index] = 0u;
+        rtActorLow[index] = ivec4(2147483647, 2147483647, 2147483647, 0);
+        rtActorHigh[index] = ivec4(-2147483647, -2147483647, -2147483647, 0);
+    }
     if (index < 256) rtMacro[index] = 0u;
     rtHeads[index] = 0u;
     rtIncomplete[index] = 0u;

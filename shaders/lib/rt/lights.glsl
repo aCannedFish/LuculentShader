@@ -15,6 +15,9 @@ layout(std430, binding = 2) buffer RtLights {
     uint rtSceneHash[2048];
     uint rtProbeSignatures[2048];
     uint rtActiveTiles[2048];
+    // Quantized bounds relative to a world probe, plus its sampling weight.
+    ivec4 rtActorLow[2048];
+    ivec4 rtActorHigh[2048];
 };
 
 int rtTileIndex(ivec3 tile) {

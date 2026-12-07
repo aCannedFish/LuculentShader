@@ -17,11 +17,12 @@ def layout(text,name):
     size=0
     for definition in members.split(";"):
         if not definition.strip(): continue
-        shape,field,count = re.fullmatch(r"\s*(\w+)\s+(\w+)\[(\d*)\]\s*",definition).groups()
+        shape,field,count = re.fullmatch(r"\s*(\w+)\s+(\w+)(?:\[(\d*)\])?\s*",definition).groups()
+        length = 1 if count is None else int(count or 0)
         align=alignment[shape]
         start=(start+align-1)//align*align
-        info[field]=(shape,start,width[shape],int(count) if count else 0)
-        size=start+width[shape]*int(count or 0)
+        info[field]=(shape,start,width[shape],length)
+        size=start+width[shape]*length
         start=size
     return info,size
 
@@ -92,6 +93,11 @@ def verify_programs(root):
 
 
 def verify(root):
+    # Camera-relative actor bounds are appended to the existing light buffer.
+    # Validate the full allocation, including the scalar counters before them.
+    _,light_words=layout((root/"lib/rt/lights.glsl").read_text(encoding="utf8"),"RtLights")
+    declared=re.search(r"(?m)^bufferObject\.2=(\d+)$",(root/"shaders.properties").read_text(encoding="utf8"))
+    assert declared and int(declared[1])==light_words*4
     rt=root/"lib/rt"
     index=(rt/"world_lights.glsl").read_text(encoding="utf8")
     cache=(rt/"world_cache.glsl").read_text(encoding="utf8")

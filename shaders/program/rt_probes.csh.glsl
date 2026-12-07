@@ -9,6 +9,10 @@ const ivec3 workGroups = ivec3(2048, 1, 1);
 uniform int rtProbeRays;
 shared uint activeProbe;
 shared float history;
+shared float angularDetail;
+shared vec3 coneAxis;
+shared float coneWidth;
+shared float sampleWeights[32];
 shared vec3 rayOrigin;
 shared vec3 relocation;
 shared vec3 directions[32];
@@ -33,6 +37,11 @@ bool beginProbe(ivec3 key, int index) {
         signature ^= rtMixBits(lighting.z + 0x85ebca6bu);
         signature ^= wlHash(lighting.x) ^ wlHash(lighting.y + 1u);
     }
+    // Extra integration follows nearby geometry, not the screen or frame phase.
+    uint actorWeight = uint(rtActorHigh[index].w);
+    angularDetail = float(actorWeight) / 255.0;
+    if (actorWeight != 0u)
+        signature ^= rtMixBits(actorWeight + uint(rtActorLow[index].w) + 0x9e3779b9u);
     bool dirty = !valid || signature != rtProbeSignatures[index];
     if (!dirty && ((index ^ frameCounter) & 15) != 0) return false;
     // Prioritise local changes while moving the volume. Newly exposed far
@@ -65,6 +74,21 @@ bool beginProbe(ivec3 key, int index) {
         }
     }
     rayOrigin += relocation;
+    if (actorWeight != 0u) {
+        // Bounds select directions only. Every sample still intersects real
+        // opaque, cutout, actor and dielectric geometry through the same native triangle grid.
+        vec3 low = vec3(rtActorLow[index].xyz) / 64.0 - relocation;
+        vec3 high = vec3(rtActorHigh[index].xyz) / 64.0 - relocation;
+        vec3 centre = 0.5 * (low + high);
+        coneAxis = dot(centre, centre) > 1e-8 ? normalize(centre) : vec3(0.0, 1.0, 0.0);
+        float lowest = 1.0;
+        for (int corner = 0; corner < 8; ++corner) {
+            vec3 delta = mix(low, high, vec3(rtProbeCorner(corner)));
+            lowest = min(lowest, dot(delta, coneAxis) * inversesqrt(max(dot(delta,delta),1e-8)));
+        }
+        bool inside = all(lessThanEqual(low, vec3(0.0))) && all(greaterThanEqual(high, vec3(0.0)));
+        coneWidth = inside ? 2.0 : clamp(1.5 * (1.0 - lowest), 0.012, 2.0);
+    }
     history = valid && !dirty ? 0.4 : 0.0;
     return true;
 #else
@@ -74,13 +98,32 @@ bool beginProbe(ivec3 key, int index) {
 
 // Each lane traces one fixed world direction. The direction and incident
 // radiance are shared by the three independent axis reductions below.
-void traceProbeDirection(ivec3 key, int lane) {
+void traceProbeDirection(ivec3 key, int lane, int band) {
 #if GI_QUALITY > 0
     float rotation = float(rtPositionHash(key) & 65535u) / 65536.0;
-    float y = (float(lane) + 0.5) * (2.0 / float(rtProbeRays)) - 1.0;
+    float u = (float(lane) + 0.5) / float(rtProbeRays);
+    float y = u * 2.0 - 1.0;
     float phi = 6.2831853 * fract(float(lane) * 0.618034 + rotation);
     float radius = sqrt(1.0 - y * y);
     vec3 ray = vec3(radius * cos(phi), y, radius * sin(phi));
+    float weight = 1.0;
+    if (angularDetail > 0.0) {
+        // Balance a uniform sphere with a distribution concentrated on the
+        // actor. Its density vanishes continuously at the edge of the cone.
+        if (band > 0) {
+            int stratum = (band - 1) * rtProbeRays + lane;
+            float ring = (float(stratum) + 0.5) / (4.0 * float(rtProbeRays));
+            float c = 1.0 - coneWidth * (1.0 - sqrt(ring));
+            float angle = 6.2831853 * fract(float(stratum) * 0.618034 + rotation);
+            vec3 east = cross(vec3(0,1,0), coneAxis);
+            east = dot(east,east) > 1e-8 ? normalize(east) : vec3(1,0,0);
+            vec3 north = cross(coneAxis,east);
+            ray = coneAxis * c + (east * cos(angle) + north * sin(angle)) * sqrt(max(1.0-c*c,0.0));
+        }
+        float density = max(0.0, dot(ray,coneAxis) - (1.0-coneWidth)) / (coneWidth*coneWidth);
+        weight = (band == 0 ? 1.0 : angularDetail) / (1.0 + 16.0 * angularDetail * density);
+    }
+    sampleWeights[lane] = weight;
     RtHit hit;
     vec3 transfer;
     int state = rtProbeTransportHit(rayOrigin, ray, 20.0, hit, transfer);
@@ -98,14 +141,11 @@ void traceProbeDirection(ivec3 key, int lane) {
 
 // Each axis owns its two signed lobes and one moment pair. Accumulation keeps
 // the former serial ray order and has no cross-lane floating-point atomics.
-void storeProbeAxis(int index, int axis) {
-    vec4 positive = vec4(0.0);
-    vec4 negative = vec4(0.0);
-    vec4 moments = vec4(0.0);
+void accumulateProbeAxis(int axis, inout vec4 positive, inout vec4 negative, inout vec4 moments) {
     for (int i = 0; i < rtProbeRays; ++i) {
         float cosine = directions[i][axis];
         vec4 sampleValue = observations[i];
-        float weight = abs(cosine);
+        float weight = abs(cosine) * sampleWeights[i];
         vec4 energy = vec4(sampleValue.rgb, 1.0) * weight;
         vec2 distance = vec2(sampleValue.a, sampleValue.a * sampleValue.a) * weight;
         if (cosine >= 0.0) {
@@ -116,6 +156,9 @@ void storeProbeAxis(int index, int axis) {
             moments.zw += distance;
         }
     }
+}
+
+void storeProbeAxis(int index, int axis, vec4 positive, vec4 negative, vec4 moments) {
     int face = 2 * axis;
     float positiveWeight = max(positive.a, 0.001);
     float negativeWeight = max(negative.a, 0.001);
@@ -145,9 +188,15 @@ void main() {
     if (lane == 0) activeProbe = beginProbe(key, index) ? 1u : 0u;
     barrier();
     if (activeProbe == 0u) return;
-    if (lane < rtProbeRays) traceProbeDirection(key, lane);
-    barrier();
-    if (lane < 3) storeProbeAxis(index, lane);
+    vec4 positive = vec4(0.0), negative = vec4(0.0), moments = vec4(0.0);
+    int bands = angularDetail > 0.0 ? 5 : 1;
+    for (int band = 0; band < bands; ++band) {
+        if (lane < rtProbeRays) traceProbeDirection(key, lane, band);
+        barrier();
+        if (lane < 3) accumulateProbeAxis(lane, positive, negative, moments);
+        barrier();
+    }
+    if (lane < 3) storeProbeAxis(index, lane, positive, negative, moments);
     if (lane == 0) rtProbes[index].key = ivec4(key, frameCounter);
 #endif
 }

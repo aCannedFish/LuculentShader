@@ -7,6 +7,39 @@
 layout(local_size_x = 128) in;
 const ivec3 workGroups = ivec3(768, 1, 1);
 
+// Actor silhouettes can cover only a fraction of one angular sample. Select
+// nearby probes from the actual submitted geometry in stable world coordinates.
+void rtMarkActorProbes(vec3 low, vec3 high, ivec3 cameraCell, uint geometrySignature) {
+    const float radius = 5.0;
+    ivec3 centreKey = cameraCell >> 2;
+    vec3 fraction = vec3(cameraCell & 3);
+    ivec3 first = max(ivec3(ceil((low + fraction - radius - 2.5) * 0.25)), -rtProbeCount / 2);
+    ivec3 last = min(ivec3(floor((high + fraction + radius - 2.5) * 0.25)), rtProbeCount / 2 - 1);
+    for (int z = first.z; z <= last.z; ++z) {
+        for (int y = first.y; y <= last.y; ++y) {
+            for (int x = first.x; x <= last.x; ++x) {
+                ivec3 offset = ivec3(x, y, z);
+                vec3 probe = vec3(4 * offset) - fraction + 2.5;
+                vec3 gap = max(max(low - probe, probe - high), vec3(0.0));
+                float support = 1.0 - smoothstep(4.0, radius * radius, dot(gap, gap));
+                uint code = uint(round(255.0 * support));
+                if (code == 0u) continue;
+                int slot = rtProbeIndex(centreKey + offset);
+                ivec3 firstCorner = ivec3(floor((low - probe) * 64.0));
+                ivec3 lastCorner = ivec3(ceil((high - probe) * 64.0));
+                for (int axis = 0; axis < 3; ++axis) {
+                    atomicMin(rtActorLow[slot][axis], firstCorner[axis]);
+                    atomicMax(rtActorHigh[slot][axis], lastCorner[axis]);
+                }
+                // Diagonally adjacent tiles can affect this angular aperture
+                // as well. Include actual material/shape changes in its key.
+                atomicAdd(rtActorLow[slot].w, int(geometrySignature));
+                atomicMax(rtActorHigh[slot].w, int(code));
+            }
+        }
+    }
+}
+
 // Build lists in compute, once per captured triangle. Native geometry draws
 // only publish surface records. Reflections, shadows and GI share this index.
 void main() {
@@ -32,6 +65,7 @@ void main() {
     // bins. Axis ties are tested on both ends of the ray's crossing interval.
     vec3 lo = min(tri.a, min(b, c));
     vec3 hi = max(tri.a, max(b, c));
+    if ((tri.flags & 1u) != 0u) rtMarkActorProbes(lo, hi, cameraBlock, rtMixBits(signature ^ tri.tint));
     vec3 mid = 0.5 * (lo + hi);
     ivec3 first = max(rtBin(min(mid, lo + 0.00001)), ivec3(0));
     ivec3 last = min(rtBin(max(mid, hi - 0.00001)), rtGrid - 1);
