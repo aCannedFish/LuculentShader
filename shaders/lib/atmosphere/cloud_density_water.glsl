@@ -127,7 +127,7 @@ float cloudProjectedShadowDirect(vec3 world, vec3 lightDirection) {
 #if SIMPLE_DIMENSION != 0
     return 1.0;
 #else
-    if (CLOUD_SHADOW_STRENGTH <= 0.0 || lightDirection.y <= 0.04) {
+    if (CLOUD_SHADOW_STRENGTH <= 0.0 || lightDirection.y <= CLOUD_SHADOW_START_Y) {
         return 1.0;
     }
     float entry;
@@ -142,7 +142,8 @@ float cloudProjectedShadowDirect(vec3 world, vec3 lightDirection) {
         density += cloudDensity(samplePosition, false);
     }
     float transmission = exp(-density * stepLength * 0.04 * CLOUD_OPACITY);
-    return mix(1.0, transmission, CLOUD_SHADOW_STRENGTH);
+    float strength = CLOUD_SHADOW_STRENGTH * cloudShadowElevationWeight(lightDirection.y);
+    return mix(1.0, transmission, strength);
 #endif
 }
 

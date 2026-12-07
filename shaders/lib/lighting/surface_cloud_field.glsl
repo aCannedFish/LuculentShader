@@ -39,13 +39,13 @@ float surfaceCloudFieldSample(vec2 coordinate) {
 // Correct its short missing (or extra) segment using local cloud extinction.
 vec2 surfaceCloudEstimate(vec3 world, vec3 lightDirection) {
     vec3 sun = safeNormalize(mat3(gbufferModelViewInverse) * sunPosition, vec3(0.0, 1.0, 0.0));
-    if (isEyeInWater != 0 || sun.y <= 0.08 || dot(lightDirection, sun) < 0.9999)
+    if (isEyeInWater != 0 || sun.y <= CLOUD_SHADOW_FULL_Y || dot(lightDirection, sun) < 0.9999)
         return vec2(1.0, 0.0);
     float along = (cameraPosition.y - world.y) / sun.y;
     vec3 plane = world + along * sun;
     vec2 coordinate = (plane.xz - airShadowOrigin()) / (2.0 * AIR_SHADOW_EXTENT) + 0.5;
     float edge = min(min(coordinate.x, coordinate.y), min(1.0 - coordinate.x, 1.0 - coordinate.y));
-    float support = smoothstep(0.01, 0.08, edge) * smoothstep(0.08, 0.15, sun.y);
+    float support = smoothstep(0.01, 0.08, edge) * smoothstep(CLOUD_SHADOW_FULL_Y, 0.15, sun.y);
     bool crossesLayer = max(cloudRadialAltitude(world), cloudRadialAltitude(plane)) >= cloudAltitudeBounds().x;
     if (crossesLayer) support *= 1.0 - smoothstep(4.0, 12.0, abs(along));
     if (support <= 0.0) return vec2(1.0, 0.0);
@@ -63,11 +63,12 @@ vec2 surfaceCloudEstimate(vec3 world, vec3 lightDirection) {
 // Keep a single call to the full cloud march so large optical programs do not
 // inline it separately for night, missing cells, the volume boundary and edges.
 float cloudProjectedShadow(vec3 world, vec3 lightDirection) {
-    if (CLOUD_SHADOW_STRENGTH <= 0.0 || CLOUD_OPACITY <= 0.0 || lightDirection.y <= 0.04) return 1.0;
+    if (CLOUD_SHADOW_STRENGTH <= 0.0 || CLOUD_OPACITY <= 0.0 || lightDirection.y <= CLOUD_SHADOW_START_Y) return 1.0;
     vec2 estimate = surfaceCloudEstimate(world, lightDirection);
-    if (estimate.y >= 1.0) return estimate.x;
+    float cached = mix(1.0, estimate.x, cloudShadowElevationWeight(lightDirection.y));
+    if (estimate.y >= 1.0) return cached;
     float direct = cloudProjectedShadowDirect(world, lightDirection);
-    return mix(direct, estimate.x, estimate.y);
+    return mix(direct, cached, estimate.y);
 }
 #endif
 #endif

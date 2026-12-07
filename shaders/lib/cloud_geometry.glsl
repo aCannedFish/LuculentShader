@@ -6,6 +6,14 @@
 const float CLOUD_SPHERE_RADIUS = 12000.0;
 // 单位方向的 y 分量等于仰角的正弦，主视图和云环境缓存共用下限。
 const float CLOUD_MIN_DIRECTION_Y = -sin(radians(6.0));
+// Five coarse samples span long paths at grazing angles. Fade their shadow
+// from the original cutoff to the elevation where the surface cache starts.
+const float CLOUD_SHADOW_START_Y = 0.04;
+const float CLOUD_SHADOW_FULL_Y = 0.08;
+
+float cloudShadowElevationWeight(float elevation) {
+    return smoothstep(CLOUD_SHADOW_START_Y, CLOUD_SHADOW_FULL_Y, elevation);
+}
 
 vec2 cloudAltitudeBounds() {
     return vec2(CLOUD_HEIGHT - CLOUD_THICKNESS * 0.65,
