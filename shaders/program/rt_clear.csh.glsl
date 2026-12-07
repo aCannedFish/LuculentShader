@@ -3,6 +3,8 @@
 #include "/lib/rt/scene.glsl"
 #include "/lib/rt/lights.glsl"
 #include "/lib/rt/probes.glsl"
+#define RT_SHALLOW_FLOOR_WRITE
+#include "/lib/water/shallow_floor_storage.glsl"
 layout(local_size_x = 128) in;
 const ivec3 workGroups = ivec3(128, 1, 1);
 
@@ -25,6 +27,10 @@ void main() {
     rtHeads[index] = 0u;
     rtBinState[index] = 0u;
     if (index == 0) {
+#if SIMPLE_DIMENSION == 0 && ENABLE_TAA == 1 && DEBUG_VIEW == 0
+        if (all(greaterThan(imageSize(rtShallowBed), ivec2(0))))
+            imageStore(rtShallowBed, ivec2(0), vec4(0.0));
+#endif
         rtTriangleCount = 0u;
         rtLinkCount = 0u;
         rtOverflow = 0u;

@@ -7,14 +7,6 @@
 #include "/lib/rt/scene.glsl"
 #endif
 
-// The long axis of a bed pixel grows at grazing angles. An isotropic filter
-// with that width suppresses wave frequencies the raster cannot resolve.
-float riverBedFootprint(vec3 position) {
-    vec3 ray = normalize(mat3(gbufferModelViewInverse) * position);
-    float angularPixel = 2.0 * abs(gbufferProjectionInverse[1][1]) / max(viewHeight, 1.0);
-    return max(0.001, length(position) * angularPixel / max(abs(ray.y), 0.12));
-}
-
 // Only a native water surface at the predicted entry height can admit the
 // beam. Interpolate coverage near the shore without borrowing a different
 // water level from a neighbouring column.

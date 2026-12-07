@@ -8,6 +8,8 @@ layout(location=0) out vec4 fullOut0;
 #include "/lib/atmosphere/sky_background_water.glsl"
 #include "/lib/lighting/shadow_filter_water.glsl"
 #include "/lib/water/surface_access.glsl"
+#include "/lib/water/river_surface_geometry.glsl"
+#include "/lib/water/shallow_floor_storage.glsl"
 #include "/lib/water_interface.glsl"
 #include "/lib/water/river_medium.glsl"
 #include "/lib/water/river_waves.glsl"
@@ -36,13 +38,6 @@ vec4 readWaterSurface(sampler2D geometry, vec2 uv) {
 #include "/lib/atmosphere/atmosphere_media_water.glsl"
 #include "/lib/atmosphere/volume_reconstruction.glsl"
 
-vec3 riverNormal(vec2 packedNormal) {
-    vec2 p = packedNormal * 2.0 - 1.0;
-    vec3 n = vec3(p, 1.0 - abs(p.x) - abs(p.y));
-    n.xy += vec2(p.x < 0.0 ? 1.0 : -1.0, p.y < 0.0 ? 1.0 : -1.0) * max(-n.z, 0.0);
-    return normalize(n);
-}
-
 #include "/lib/water/river_caustic.glsl"
 
 // The finite angular size of the source and the normal footprint broaden the
@@ -60,10 +55,16 @@ vec3 riverHighlight(vec3 n, vec3 view, vec3 light, vec3 radiance, float alpha2) 
     return radiance * (nl * fresnel * visibility * alpha2 / (3.141593 * d * d));
 }
 
-// The reference's water mirror uses a 1% normal-incidence Fresnel floor.
-float bslSurfaceFresnel(float cosine) {
-    float grazing = 1.0 - clamp(cosine, 0.0, 1.0);
-    return 0.01 + 0.99 * grazing * grazing * grazing * grazing * grazing;
+// Keep C6 and its surface tag intact for every other optical consumer.
+vec3 riverShallowBed(ivec2 pixel, vec3 original) {
+#if SIMPLE_DIMENSION == 0 && ENABLE_TAA == 1 && DEBUG_VIEW == 0
+    if (pixel.x <= 0 || any(greaterThanEqual(pixel, imageSize(rtShallowBed)))) return original;
+    vec4 epoch = imageLoad(rtShallowBed, ivec2(0));
+    if (epoch.a != 1.0 || any(notEqual(epoch.xy, riverFloorEpoch()))) return original;
+    vec4 filtered = imageLoad(rtShallowBed, pixel);
+    if (filtered.a > 0.0) return filtered.rgb;
+#endif
+    return original;
 }
 
 // Resolve clear water against the exact camera pixel. Keep the solid HDR
@@ -87,13 +88,18 @@ vec3 riverSurface(vec2 uv, ivec2 pixel, vec4 surface, vec3 position, vec3 normal
     vec3 bed = nativeBed.rgb;
     float footprint = riverBedFootprint(receiverView);
     bool floorFace = int(fract(nativeBed.a) * 16.0) == 3;
+    float f = bslSurfaceFresnel(dot(-incident, normal)) * WATER_REFLECTION_STRENGTH;
+#if SIMPLE_DIMENSION == 0 && ENABLE_TAA == 1 && DEBUG_VIEW == 0
+    float thickness = relative.y - receiver.y;
+    if (!sheet && nativeBed.a == 1.1875 && f < 0.30 && footprint < 0.30
+        && thickness > 0.025 && thickness < 1.25) bed = riverShallowBed(pixel, bed);
+#endif
     if (!sheet && floorFace && depth < 0.999999)
         bed *= riverCaustic(receiver, max(relative.y - receiver.y, 0.0), footprint);
     submergedLayer.rgb += glassCorrection * submergedLayer.a;
     bed = applyTransparentLayer(bed, submergedLayer);
     vec3 scatter = texelFetch(colortex7, pixel, 0).rgb;
     vec3 transmitted = riverVolume(bed, scatter, path);
-    float f = bslSurfaceFresnel(dot(-incident, normal)) * WATER_REFLECTION_STRENGTH;
     vec3 reflection = f > 0.0001 ? rtReadMirror(colortex15, colortex9, pixel) : vec3(0.0);
     vec3 colour = mix(transmitted, reflection * WATER_REFLECTION_BRIGHTNESS, f);
 #if SIMPLE_DIMENSION == 0
