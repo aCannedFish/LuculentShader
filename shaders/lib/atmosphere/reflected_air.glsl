@@ -36,17 +36,9 @@ vec3 reflectionAirMedium(vec3 radiance, float distance, vec3 viewDirection, vec3
             * (1.0 - smoothstep(range * 0.75, range, midpoint))
             * (1.0 - smoothstep(far * 0.40, far * 0.65, midpoint));
         float segment = exp(-coefficient * density * (next - previous));
-        float visibility = 0.0;
-        for (int j = 0; j < 2; ++j) {
-            vec3 samplePosition = origin + ray * mix(previous, next, (float(j) + 0.5) * 0.5);
-            vec4 projected = shadowProjection * shadowModelView * vec4(samplePosition, 1.0);
-            vec3 coordinate = distortShadow(projected.xyz / max(projected.w, EPSILON)) * 0.5 + 0.5;
-            if (all(greaterThanEqual(coordinate, vec3(0.0))) && all(lessThanEqual(coordinate, vec3(1.0)))) {
-                visibility += filteredShadowVisibility(shadowtex1, coordinate.xy, coordinate.z - 0.00015);
-            }
-        }
+        vec3 visibility = airSunTransmission(origin, ray, previous, next);
         float clouds = sampleAirCloudShadow(colortex3, cameraPosition + relative, sun);
-        scattered += transmission * sunlight * phase * (visibility * 0.5) * clouds * 0.90 * (1.0 - segment);
+        scattered += transmission * sunlight * phase * visibility * clouds * 0.90 * (1.0 - segment);
         transmission *= segment;
         previous = next;
     }

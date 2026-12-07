@@ -6,6 +6,7 @@
  * 缓存位于天空 LUT 右侧的 alpha 区域，沿光线投影后可查询任意近地面体积点。
  */
 #include "/lib/lighting/air_shadow_water.glsl"
+#include "/lib/lighting/shadow_transmission_inputs.glsl"
 
 bool airScatteringEnabled() {
 #if ENABLE_SHADOWS == 0 || SIMPLE_DIMENSION != 0
@@ -26,8 +27,29 @@ float airScatteringPhase(float cosine) {
     return mie * 0.85 + rayleigh * 0.15;
 }
 
-// 每个区间在两个深度点执行双线性阴影比较，同时过滤纵向覆盖和横向边缘。
-// 相比原来的单点 PCF 增加一次查询，减少窄树枝跨过采样面时的跳变。
+// Four first depths in one gather preserve the old bilinear footprint.
+// Read caster colour only for texels whose depth actually precedes the sample.
+vec3 airDirectionalTransfer(vec2 uv, float receiver) {
+    vec2 size = vec2(textureSize(shadowtex0, 0));
+    uv = clamp(uv, 0.5 / size, 1.0 - 0.5 / size);
+    vec4 depths = textureGather(shadowtex0, uv).wxzy;
+    if (all(greaterThanEqual(depths, vec4(receiver)))) {
+        return vec3(1.0);
+    }
+    vec2 pixel = uv * size - 0.5;
+    vec2 base = floor(pixel);
+    vec2 fraction = fract(pixel);
+    vec3 transfer = vec3(0.0);
+    for (int index = 0; index < 4; ++index) {
+        ivec2 offset = ivec2(index >> 1, index & 1);
+        vec2 tap = min(base + vec2(offset) + 0.5, size - 0.5) / size;
+        vec2 weight = mix(1.0 - fraction, fraction, bvec2(offset));
+        transfer += weight.x * weight.y * shadowSampleTransfer(tap, receiver, depths[index]);
+    }
+    return transfer;
+}
+
+// 附近地表雾沿用原有的灰度遮挡，只计算不透明物体。
 float airSunVisibility(vec3 ray, float start, float end) {
     float visibility = 0.0;
     for (int index = 0; index < 2; index++) {
@@ -37,6 +59,21 @@ float airSunVisibility(vec3 ray, float start, float end) {
         if (all(greaterThanEqual(coordinate, vec3(0.0)))
             && all(lessThanEqual(coordinate, vec3(1.0)))) {
             visibility += filteredShadowVisibility(shadowtex1, coordinate.xy, coordinate.z - 0.00015);
+        }
+    }
+    return visibility * 0.5;
+}
+
+// 两个沿程采样约束细窄阴影，复用原生投影体的光谱透射。
+vec3 airSunTransmission(vec3 origin, vec3 ray, float start, float end) {
+    vec3 visibility = vec3(0.0);
+    for (int index = 0; index < 2; index++) {
+        float distance = mix(start, end, (float(index) + 0.5) * 0.5);
+        vec4 projected = shadowProjection * shadowModelView * vec4(origin + ray * distance, 1.0);
+        vec3 coordinate = distortShadow(projected.xyz / max(projected.w, EPSILON)) * 0.5 + 0.5;
+        if (all(greaterThanEqual(coordinate, vec3(0.0)))
+            && all(lessThanEqual(coordinate, vec3(1.0)))) {
+            visibility += airDirectionalTransfer(coordinate.xy, coordinate.z - 0.00015);
         }
     }
     return visibility * 0.5;
@@ -99,7 +136,7 @@ vec4 integrateAirScattering(vec2 uv, float sceneDistance, float densityModulatio
         // 远景已有加载距离雾，在其接管前渐退近地面介质。
         density *= 1.0 - smoothstep(far * 0.40, far * 0.65, distance);
         float segment = exp(-coefficient * density * (next - previous));
-        float visibility = airSunVisibility(ray, previous, next);
+        vec3 visibility = airSunTransmission(vec3(0.0), ray, previous, next);
         float cloudPosition = clamp((distance - cloudStart) / max(cloudEnd - cloudStart, EPSILON), 0.0, 1.0);
         float cloudVisibility = mix(cloudNear, cloudFar, cloudPosition);
         radiance += transmission * sunlight * phase * visibility * cloudVisibility

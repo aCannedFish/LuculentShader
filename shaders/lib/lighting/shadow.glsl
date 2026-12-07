@@ -4,26 +4,6 @@
 /* 共享 PCSS 近似：遮挡搜索决定半影宽度，接收面斜率补偿避免掠射光的阴影脱离。 */
 #include "/lib/lighting/shadow_filter_forward.glsl"
 
-// 单个滤波样本的 RGB 传递。仅在 shadowtex0 显示遮挡时读取类别，未遮挡样本不增加开销。
-vec3 shadowSampleTransfer(vec2 sampleUv, float receiver, float depth) {
-    if (receiver <= depth) {
-        return vec3(1.0);
-    }
-    vec4 caster = texture(shadowcolor0, sampleUv);
-    // 只认 shadow.fsh 写入的类别标记；其余 alpha（含白色清屏值）都是不透明遮挡。
-    // Emission belongs to local light transport. An opaque lamp still
-    // obstructs the sun, including when a separate wall encloses the lamp.
-    // 半透明投影体之后若还有不透明遮挡，则仍为完整阴影。
-    if (abs(caster.a - 0.5) < 0.125 && receiver <= texture(shadowtex1, sampleUv).r) {
-#if ENABLE_COLOURED_LIGHTING == 0
-        return vec3(luma(caster.rgb));
-#else
-        return caster.rgb;
-#endif
-    }
-    return vec3(0.0);
-}
-
 // Compare each of the four native texels on the receiver plane, then interpolate
 // visibility and glass transmission with the pixel's continuous bilinear weights.
 vec3 stableShadowTransfer(vec2 uv, vec2 centre, float receiver, vec2 gradient) {
