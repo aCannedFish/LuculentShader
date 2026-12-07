@@ -1,4 +1,20 @@
 // 原生分辨率 TAA：无抖动重投影、逐纹素深度拒绝及 YCoCg 方差裁切。
+// 水和玻璃的光学记录都在 B 通道保存线性视图深度，A 通道标记是否有表面。
+bool postOpticalDepthMatch(vec4 surface, float viewDepth) {
+    float tolerance = max(0.000002, viewDepth * 0.00002);
+    return surface.a > 0.5 && abs(surface.b - viewDepth) <= tolerance;
+}
+
+// depthtex1 包含先绘制的实心手持物，depthtex2 在手持物之前保存。
+// 对后绘制的近景保留原分类，用当前水或玻璃的前表面深度确认世界层。
+bool postOpticalHistoryHand(ivec2 pixel, float depth) {
+    if (depth >= 0.56 || texelFetch(depthtex2, pixel, 0).r <= depth + 0.00001) return false;
+    if (depth == texelFetch(depthtex1, pixel, 0).r) return true;
+    float viewDepth = postLinearDepth(depth);
+    return !(postOpticalDepthMatch(texelFetch(colortex9, pixel, 0), viewDepth)
+        || postOpticalDepthMatch(texelFetch(colortex10, pixel, 0), viewDepth));
+}
+
 vec3 postToYCoCg(vec3 color) {
     return vec3(dot(color, vec3(0.25, 0.5, 0.25)),
         (color.r - color.b) * 0.5, dot(color, vec3(-0.25, 0.5, -0.25)));
@@ -60,7 +76,7 @@ bool postReadStationaryEdge(ivec2 pixel, ivec2 base, vec2 fraction, out vec3 col
         if (weight.x * weight.y < 0.005) continue;
         ivec2 tap = clamp(base + corner, ivec2(0), last);
         float depth = texelFetch(depthtex0, tap, 0).r;
-        if (depth < 0.56 && texelFetch(depthtex2, tap, 0).r > depth + 0.00001) continue;
+        if (postOpticalHistoryHand(tap, depth)) continue;
         bool sky = depth >= 0.999999;
         float linearDepth = sky ? 0.0 : postLinearDepth(depth);
         if (sky != (history.a == 0.0)
@@ -74,9 +90,8 @@ bool postReadStationaryEdge(ivec2 pixel, ivec2 base, vec2 fraction, out vec3 col
 // 手持层独立保存历史。检查它周围的世界轮廓时使用同像素的原生世界深度。
 float postWorldSampleDepth(ivec2 pixel) {
     float depth = texelFetch(depthtex0, pixel, 0).r;
-    if (depth < 0.56) {
-        float scene = texelFetch(depthtex2, pixel, 0).r;
-        if (scene > depth + 0.00001) return scene;
+    if (postOpticalHistoryHand(pixel, depth)) {
+        return texelFetch(depthtex2, pixel, 0).r;
     }
     return depth;
 }
@@ -126,7 +141,7 @@ vec3 postTemporalResolve(ivec2 pixel, vec2 uv, bool valid, out float storedDepth
     displayCorrection = vec3(0.0);
     float depth = texelFetch(depthtex0, pixel, 0).r;
     bool sky = depth >= 0.999999;
-    bool hand = postHandPixel(depthtex0, depthtex2, uv);
+    bool hand = postOpticalHistoryHand(pixel, depth);
     storedDepth = sky ? 0.0 : postLinearDepth(depth) * (hand ? -1.0 : 1.0);
     vec3 centre = max(texelFetch(colortex0, pixel, 0).rgb, vec3(0.0));
 #if ENABLE_TAA == 0 || DEBUG_VIEW != 0

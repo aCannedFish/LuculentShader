@@ -8,9 +8,11 @@ layout(location=1) out vec4 historyOut;
 #include "/lib/core/common.glsl"
 #include "/lib/water/surface_data_history.glsl"
 uniform sampler2D colortex0;
-uniform sampler2D colortex9;
 uniform sampler2D colortex1;
+uniform sampler2D colortex9;
+uniform sampler2D colortex10;
 uniform sampler2D depthtex0;
+uniform sampler2D depthtex1;
 uniform sampler2D depthtex2;
 #include "/lib/post/history.glsl"
 #include "/lib/post/temporal.glsl"
