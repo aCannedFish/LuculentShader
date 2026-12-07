@@ -1,6 +1,10 @@
 // Estimate local underwater in-scattering once for the optical passes.
 #include "/lib/uniforms.glsl"
 #include "/lib/water/river_medium.glsl"
+#if defined(IS_IRIS) && defined(LUCULENT_GLASS_COMPOSITE) && DEBUG_VIEW == 0
+#include "/lib/rt/probes.glsl"
+flat out int vSnowLayerPresent;
+#endif
 
 in vec3 vaPosition;
 out vec3 vRiverScatter;
@@ -9,6 +13,11 @@ uniform sampler2D colortex4;
 void main() {
     gl_Position = vec4(vaPosition.xy * 2.0 - 1.0, 0.0, 1.0);
     vRiverScatter = vec3(0.0);
+#if defined(IS_IRIS) && defined(LUCULENT_GLASS_COMPOSITE) && DEBUG_VIEW == 0
+    // Iris issues a storage barrier after the existing composite2 compute
+    // dispatch. All earlier weather draws are visible to this fullscreen draw.
+    vSnowLayerPresent = int(rtTransportFrame[0].y == uint(frameCounter) + 1u);
+#endif
     if (isEyeInWater == 1) {
         vec4 medium = texelFetch(colortex4, ivec2(0), 0);
         float sky = clamp(medium.r, 0.0, 1.0);

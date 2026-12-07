@@ -18,6 +18,10 @@ uniform sampler2D colortex4;
 #include "/lib/surface/transparency.glsl"
 uniform sampler2D colortex8;
 uniform sampler2D colortex10;
+uniform sampler2D colortex11;
+#if defined(IS_IRIS) && SIMPLE_DIMENSION == 0 && DEBUG_VIEW == 0
+flat in int vSnowLayerPresent;
+#endif
 uniform sampler2D depthtex0;
 uniform sampler2D depthtex1;
 
@@ -109,7 +113,7 @@ vec3 windowReflection(vec3 origin, vec3 normal, vec3 ray, float sky,
     return sum / max(total, 1.0);
 }
 
-void main() {
+void resolveGlass() {
     ivec2 pixel = ivec2(gl_FragCoord.xy);
     vec4 scene = texelFetch(colortex0, pixel, 0);
     result = scene;
@@ -222,4 +226,18 @@ void main() {
     if (frontDepth < 0.999999 && -screenToView(uv, frontDepth).z < glass.b - 0.02)
         correction *= 1.0 - clamp(waterScreenLayer(uv).a, 0.0, 1.0);
     result = vec4(max(scene.rgb + correction, vec3(0.0)), scene.a);
+}
+
+void main() {
+    resolveGlass();
+#if DEBUG_VIEW == 0
+    bool snowLayerPresent = true;
+#if defined(IS_IRIS) && SIMPLE_DIMENSION == 0
+    snowLayerPresent = vSnowLayerPresent != 0;
+#endif
+    if (snowLayerPresent && isEyeInWater == 0 && rainStrength > 0.001) {
+        vec4 snow = texelFetch(colortex11, ivec2(gl_FragCoord.xy), 0);
+        result.rgb = snow.rgb + result.rgb * (1.0 - snow.a);
+    }
+#endif
 }

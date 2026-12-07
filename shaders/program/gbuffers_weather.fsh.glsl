@@ -54,7 +54,9 @@ layout(location=4) out vec4 fullOut4;
 #include "/lib/surface/fragment_output_weather.glsl"
 
 #if DEBUG_VIEW == 0
-/* RENDERTARGETS: 0,1 */
+/* RENDERTARGETS: 0,1,11 */
+uniform sampler2D colortex9;
+uniform sampler2D colortex10;
 #else
 /* RENDERTARGETS: 0 */
 #endif
@@ -78,6 +80,18 @@ layout(location=4) out vec4 fullOut4;
  * 半径小于胞元的一半，四邻域足够覆盖；像素足迹过大时连续退出。
  */
 #include "/lib/weather/rain_ripples.glsl"
+
+#if DEBUG_VIEW == 0
+// Move only snow on the eye side of the measured transparent interfaces.
+// Native weather depth testing continues to reject occluded opaque samples.
+bool foregroundSnow(ivec2 pixel, float snowDepth) {
+    if (isEyeInWater != 0) return false;
+    vec4 water = texelFetch(colortex9, pixel, 0);
+    if (water.a >= 0.5 && snowDepth >= water.b) return false;
+    vec4 glass = texelFetch(colortex10, pixel, 0);
+    return glass.a < 0.5 || glass.b <= 0.0 || snowDepth < glass.b;
+}
+#endif
 
 void main() {
     vec4 texel = texture(gtexture, vTexCoord);
@@ -126,7 +140,13 @@ void main() {
     albedo.a *= mix(1.0, 0.45 * (1.0 - getFogFactor(viewDistance)), rain);
     // 雨层在云、雾和水体之后统一合成，避免被远处云层再次覆盖。
 #if DEBUG_VIEW == 0
-    fullOut0 = vec4(color, albedo.a * (1.0 - rain));
+    float snowAlpha = albedo.a * (1.0 - rain);
+    fullOut2 = vec4(0.0);
+    if (snowAlpha > 0.0 && foregroundSnow(ivec2(gl_FragCoord.xy), -vViewPos.z)) {
+        fullOut2 = vec4(color * snowAlpha, snowAlpha);
+        snowAlpha = 0.0;
+    }
+    fullOut0 = vec4(color, snowAlpha);
 #else
     fullOut0 = vec4(color, albedo.a);
 #endif

@@ -123,6 +123,8 @@ const int colortex4Format = RGBA16F;
 
 // colortex9：水面八面体法线、线性深度与有效标记，需保留法线精度。
 const int colortex9Format = RGBA32F;
+// Premultiplied foreground snow and its coverage after the native weather draw.
+const int colortex11Format = RGBA16F;
 // colortex6：deferred 保存的、不含透明水体的 HDR 场景。
 const int colortex6Format = RGBA16F;
 // colortex7 stores illuminated water scattering in air and exit radiance under water.
@@ -145,6 +147,8 @@ const bool colortex3Clear = true;
 const bool colortex4Clear = true;
 const vec4 colortex4ClearColor = vec4(0.0, 0.0, 0.0, 0.0);
 const bool colortex9Clear = true;
+const bool colortex11Clear = true;
+const vec4 colortex11ClearColor = vec4(0.0, 0.0, 0.0, 0.0);
 const bool colortex6Clear = true;
 const bool colortex7Clear = true;
 const bool colortex13Clear = false;
@@ -638,11 +642,9 @@ const float shadowIntervalSize = 0.125;
 /*
 const int colortex8Format = RGBA32F;
 const int colortex10Format = RGBA32F;
-const int colortex11Format = RGBA8;
 */
 const bool colortex8Clear = false;
 const bool colortex10Clear = false;
-const bool colortex11Clear = false;
 #endif
 #if GI_QUALITY > 0
 /*

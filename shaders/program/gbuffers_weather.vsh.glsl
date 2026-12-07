@@ -32,6 +32,9 @@ in vec3 mc_Entity;
 ================================================================================
 */
 #include "/lib/surface/vertex_transform.glsl"
+#if defined(IS_IRIS) && SIMPLE_DIMENSION == 0 && DEBUG_VIEW == 0
+#include "/lib/rt/probes.glsl"
+#endif
 
 flat SIMPLE_VARYING float vRainDraw;
 
@@ -46,6 +49,14 @@ float nativeRainDraw() {
 
 void main() {
     vRainDraw = nativeRainDraw();
+#if defined(IS_IRIS) && SIMPLE_DIMENSION == 0 && DEBUG_VIEW == 0
+    // Every primitive shaded as snow has a vertex with this same flat value.
+    // Mark native snow draws before clipping and fragments to stay conservative
+    // without issuing an atomic update for every visible flake pixel.
+    if (vRainDraw == 0.0) {
+        atomicExchange(rtTransportFrame[0].y, uint(frameCounter) + 1u);
+    }
+#endif
     float alias = mc_Entity.x;
     if (alias >= 6000.0 && alias <= 6010.0) {
         alias = alias == 6000.0 || alias == 6003.0 || alias == 6010.0 ? 101.0 : 102.0;
