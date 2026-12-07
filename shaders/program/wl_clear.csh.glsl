@@ -2,6 +2,7 @@
 #include "/settings.glsl"
 #include "/lib/uniforms.glsl"
 #include "/lib/rt/world_geometry.glsl"
+#include "/lib/rt/lava_light_storage.glsl"
 #include "/lib/rt/receiver_queue.glsl"
 layout(local_size_x = 128) in;
 const ivec3 workGroups = ivec3(8192, 1, 1);
@@ -71,6 +72,9 @@ void main() {
         }
     }
     if (i == 0u) {
+#if SIMPLE_DIMENSION != 1 && ENABLE_COLOURED_LIGHTING == 1
+        rtLavaFieldStamp = 0u;
+#endif
         wlCounts[0] = 0u;
         wlCounts[1] = 0u;
         wlCounts[2u + bank] = 0u;

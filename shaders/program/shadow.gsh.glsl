@@ -62,6 +62,7 @@ flat in uint gEmitterCell[];
 flat in uint gEmitterSlot[];
 flat in vec2 gEmittingUv[];
 flat in uint gRadiantRank[];
+flat in uint gSimpleLava[];
 #include "/lib/rt/world_geometry.glsl"
 #include "/lib/rt/world_capture.glsl"
 #include "/lib/rt/capture.glsl"

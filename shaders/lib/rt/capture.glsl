@@ -54,6 +54,7 @@ void rtCaptureTriangle() {
     bool dielectric = !actor && glassBlock(glassId);
     tri.flags = (uint(fluid) << 2u) | uint(actor)
               | (uint(dielectric || abs(gCaster[0] - 2.0) < 0.1) << 1u);
+    if (gSimpleLava[0] != 0u) tri.flags |= rtTriangleLavaBit;
     if (dielectric) {
         tri.flags |= uint(glassId) << 8u;
         tint = vec4(glassTransmittance(glassId), 1.0);

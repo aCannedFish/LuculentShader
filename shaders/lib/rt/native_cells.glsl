@@ -9,6 +9,9 @@
 const uint LPV_GLASS = 1u;
 const uint LPV_SOLID = 2u;
 const uint LPV_EMITTER = 3u;
+// Existing kind zero plus a dedicated bit keeps native lava in the capture
+// volume without making it a world-light emitter or a water occupancy vote.
+const uint RT_NATIVE_LAVA_BIT = 1u << 29u;
 
 ivec3 lpvShape() {
     return ivec3(COLOURED_VOLUME_SIZE, COLOURED_VOLUME_SIZE / 2, COLOURED_VOLUME_SIZE);
@@ -30,6 +33,12 @@ int lpvIndex(ivec3 cell) {
 ivec3 lpvCell(int index) {
     ivec3 shape = lpvShape();
     return ivec3(index % shape.x, (index / shape.x) % shape.y, index / (shape.x * shape.y));
+}
+
+int rtNativeLavaLevel(ivec3 cell) {
+    if (!lpvInside(cell)) return 0;
+    uint material = rtNativeCells[lpvIndex(cell)];
+    return (material & RT_NATIVE_LAVA_BIT) != 0u ? int((material >> 24u) & 15u) : 0;
 }
 
 uint lpvVoxel(ivec3 cell) {

@@ -10,6 +10,7 @@ in ivec2 vaUV2;
 uniform mat4 modelViewMatrix;
 uniform mat4 projectionMatrix;
 uniform mat3 normalMatrix;
+#include "/lib/material/native_lava.glsl"
 in vec3 mc_Entity;
 
 #include "/lib/surface/vertex_transform.glsl"
@@ -27,10 +28,7 @@ out vec3 vTranslucentIrradiance[6];
 // Use the position submitted by the fluid or block renderer. All wave
 // motion belongs to the shading normal, including at banks and waterfalls.
 void main() {
-    float alias = mc_Entity.x;
-    if (alias >= 6000.0 && alias <= 6010.0) {
-        alias = alias == 6000.0 || alias == 6003.0 || alias == 6010.0 ? 101.0 : 102.0;
-    }
+    float alias = rtLegacyEmissiveAlias(mc_Entity.x);
     transformGBuffersVertex(vaPosition + nativeModelOffset(), vaNormal, vaUV0,
         (vec2(vaUV2) + 8.0) / 256.0, vaColor, vec2(alias, mc_Entity.y));
 #ifdef RT_TRANS_GI_VERTEX_GATHER

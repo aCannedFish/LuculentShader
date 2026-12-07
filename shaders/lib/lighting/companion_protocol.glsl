@@ -315,10 +315,38 @@ vec3 companionVisibility(vec3 position, vec3 normal, float level, float observed
     return clamp(1.0 - (explained - visible) / max(observed, explained), 0.0, 1.0);
 }
 
+#if ENABLE_COLOURED_LIGHTING == 1 && (SIMPLE_DIMENSION == 0 || SIMPLE_DIMENSION == -1)
+#include "/lib/rt/lava_light_field.glsl"
+
+// The engine lightmap stores the strongest block light regardless of source.
+// Use it only as a cap after a lava-only field proves the contribution.
+vec3 companionLavaDiffuse(vec3 viewPosition, vec3 normalView, vec2 lightmap) {
+    float nativeLevel = lightmapLevel(lightmap.x) * 15.0;
+    if (nativeLevel <= 0.0) return vec3(0.0);
+    vec3 world = (gbufferModelViewInverse * vec4(viewPosition, 1.0)).xyz + cameraPosition;
+#ifdef WL_TERRAIN_RECEIVER
+    vec3 geometric = wlTerrainGeometricNormal;
+#else
+    vec3 geometric = normalize(mat3(gbufferModelViewInverse) * normalView);
+#endif
+    float level = clamp(rtLavaLightLevel(world, geometric), 0.0, nativeLevel);
+    vec2 coordinate = vec2((level + 0.5) / 16.0, lightmap.y);
+    return blockLightRadiance(coordinate);
+}
+#endif
+
 // One block-light model everywhere: native energy, grid hue, local visibility.
 vec3 companionBlockLight(vec3 viewPosition, vec3 normalView, vec2 lmCoord, vec3 nativeRadiance) {
 #if ENABLE_COLOURED_LIGHTING == 1
-    return lpvBlockLight(viewPosition, normalView, nativeRadiance);
+    vec3 local = lpvBlockLight(viewPosition, normalView, nativeRadiance);
+#if SIMPLE_DIMENSION == 0 || SIMPLE_DIMENSION == -1
+    // lpvBlockLight already blends ordinary RGB with the original lightmap.
+    // Lava belongs only to the captured half because the native half has it.
+    if (COLOURED_LIGHT_INTENSITY > 0.0 && nativeRadiance.r > 0.0) {
+        local += companionLavaDiffuse(viewPosition, normalView, lmCoord) * COLOURED_LIGHT_INTENSITY;
+    }
+#endif
+    return local;
 #endif
     // Unlit terrain has no propagated block energy to recolour or shadow.
     if (nativeRadiance.r <= 0.000001 || !hasCompanionLighting()) {

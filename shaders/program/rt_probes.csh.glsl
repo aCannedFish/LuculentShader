@@ -139,9 +139,13 @@ void traceProbeDirection(ivec3 key, int lane, int band) {
     int state = rtProbeTransportHit(rayOrigin, ray, 20.0, hit, transfer);
     vec4 sampleValue = vec4(0.0, 0.0, 0.0, 20.0);
     if (state == RT_HIT) {
-        vec3 position = rayOrigin + ray * hit.distance;
-        hit.light.z = 0.0;
-        sampleValue.rgb = transfer * rtOutgoing(hit, position, rtSunlight(hit, position, shadowtex0)) * GI_REFLECTANCE;
+        // Native lava still blocks this ray and contributes its real distance
+        // to the visibility moments. Its direct glow belongs to the lava field.
+        if ((rtTriangles[hit.triangle].flags & rtTriangleLavaBit) == 0u) {
+            vec3 position = rayOrigin + ray * hit.distance;
+            hit.light.z = 0.0;
+            sampleValue.rgb = transfer * rtOutgoing(hit, position, rtSunlight(hit, position, shadowtex0)) * GI_REFLECTANCE;
+        }
         sampleValue.a = hit.distance;
     }
     directions[lane] = ray;

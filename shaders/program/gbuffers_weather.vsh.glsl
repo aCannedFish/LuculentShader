@@ -9,6 +9,7 @@ in ivec2 vaUV2;
 uniform mat4 modelViewMatrix;
 uniform mat4 projectionMatrix;
 uniform mat3 normalMatrix;
+#include "/lib/material/native_lava.glsl"
 in vec3 mc_Entity;
 
 /* 天气顶点阶段。使用加载器提供的雨雪几何与统一视图投影，输出透明绘制所需属性。
@@ -57,10 +58,7 @@ void main() {
         atomicExchange(rtTransportFrame[0].y, uint(frameCounter) + 1u);
     }
 #endif
-    float alias = mc_Entity.x;
-    if (alias >= 6000.0 && alias <= 6010.0) {
-        alias = alias == 6000.0 || alias == 6003.0 || alias == 6010.0 ? 101.0 : 102.0;
-    }
+    float alias = rtLegacyEmissiveAlias(mc_Entity.x);
     vec2 legacyEntity = vec2(alias, mc_Entity.y);
     transformGBuffersVertex(
         vec4(vaPosition + nativeModelOffset(), 1.0).xyz, vaNormal,

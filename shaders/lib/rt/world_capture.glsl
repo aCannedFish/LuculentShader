@@ -47,7 +47,7 @@ uint wlSpriteState(RtTriangle tri) {
 // Confirm the three distinct lattice corners, their common plane, both UV
 // extents and opaque sprite coverage before replacing a native triangle.
 bool wlStoreFace(RtTriangle tri, uint spriteState) {
-    if ((tri.flags & 23u) != 0u || tri.actorAlpha != 0u || gCaster[0] > 1.5)
+    if ((tri.flags & (23u | rtTriangleLavaBit)) != 0u || tri.actorAlpha != 0u || gCaster[0] > 1.5)
         return false;
     if ((spriteState & wlOpaqueSpriteBit) == 0u || unpackUnorm4x8(tri.tint).a < 0.999)
         return false;

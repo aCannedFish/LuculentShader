@@ -9,6 +9,7 @@ const uint rtTriangleLimit = 98304u;
 const uint rtLinkLimit = 393216u;
 const uint rtBinOverflowBit = 1u;
 const uint rtBinLinkShift = 9u;
+const uint rtTriangleLavaBit = 1u << 5u;
 const float rtCellInteriorMargin = 0.006;
 
 #include "/lib/material/glass.glsl"

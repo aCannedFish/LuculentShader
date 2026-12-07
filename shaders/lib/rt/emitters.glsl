@@ -14,6 +14,14 @@ void rtCaptureMaterial(vec3 centre, int id, float nativeLevel, vec2 spriteCentre
     if (!isTerrainStage()) return;
     ivec3 cell = ivec3(floor(centre + 0.001)) - lpvOrigin(cameraPosition);
     bool nearCell = lpvInside(cell);
+    // Native lava retains its visible material emission. Only its original
+    // vanilla source level enters the inexpensive lava volume.
+    if (rtSimpleLavaBlock(id)) {
+        level = nativeLevel;
+        if (nearCell && nativeLevel > 0.0)
+            atomicMax(rtNativeCells[lpvIndex(cell)], RT_NATIVE_LAVA_BIT | (uint(round(nativeLevel)) << 24u));
+        return;
+    }
     vec3 lit = vec3(0.0);
     float peak = 0.0;
     float strongest = 0.0;

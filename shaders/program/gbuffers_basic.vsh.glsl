@@ -9,6 +9,7 @@ in ivec2 vaUV2;
 uniform mat4 modelViewMatrix;
 uniform mat4 projectionMatrix;
 uniform mat3 normalMatrix;
+#include "/lib/material/native_lava.glsl"
 in vec3 mc_Entity;
 
 /*
@@ -59,10 +60,7 @@ in vec3 mc_Entity;
 // basic 程序里基本用不到，但声明出来可以原样传给片元着色器备用。
 
 void main() {
-    float alias = mc_Entity.x;
-    if (alias >= 6000.0 && alias <= 6010.0) {
-        alias = alias == 6000.0 || alias == 6003.0 || alias == 6010.0 ? 101.0 : 102.0;
-    }
+    float alias = rtLegacyEmissiveAlias(mc_Entity.x);
     vec2 legacyEntity = vec2(alias, mc_Entity.y);
     // 一行搞定：变换坐标 + 填充所有 SIMPLE_VARYING。
     // 具体每一步在 lib/vertex_transform.glsl 里有逐行注释。

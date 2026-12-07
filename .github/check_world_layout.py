@@ -103,6 +103,21 @@ def verify(root):
     cache=(rt/"world_cache.glsl").read_text(encoding="utf8")
     geometry=(rt/"world_geometry.glsl").read_text(encoding="utf8")
     properties=(root/"shaders.properties").read_text(encoding="utf8")
+    lava_storage = rt / "lava_light_storage.glsl"
+    if lava_storage.is_file():
+        lava = lava_storage.read_text(encoding="utf8")
+        cells = int(re.search(r"const int rtLavaCellCount = (\d+);", lava)[1])
+        settings = (root / "settings.glsl").read_text(encoding="utf8")
+        width = int(re.search(r"(?m)^#define COLOURED_VOLUME_SIZE (\d+)$", settings)[1])
+        assert cells == width * (width // 2) * width
+        assert "uint rtLavaLevels[2 * rtLavaCellCount];" in lava
+        assert "const int rtLavaFinalBank = 0;" in lava
+        allocation = re.search(r"(?m)^bufferObject\.10=(\d+)$", properties)
+        assert allocation and int(allocation[1]) == 4 * (1 + 2 * cells)
+        for dimension in (root, root / "world-1"):
+            for step, suffix in enumerate("abcdefghijklmn"):
+                stage = (dimension / f"prepare7_{suffix}.csh").read_text(encoding="utf8")
+                assert f"#define RT_LAVA_FIELD_STEP {step}\n" in stage
     probes = (rt / "probes.glsl").read_text(encoding="utf8")
     # A probe is one ivec4 key, six vec4 energy lobes and three vec4 moments.
     # Keep the element stride as well as the appended colour banks in the check.

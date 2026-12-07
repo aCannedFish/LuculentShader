@@ -1,5 +1,6 @@
 #define WL_RAW_SHADOW_WRITE
 #include "/lib/material/glass.glsl"
+#include "/lib/material/native_lava.glsl"
 // Pass native caster attributes to the RT scene capture and shadow rasterizer.
 #define vTexCoord gTexCoord
 #define vColor gColor
@@ -128,6 +129,7 @@ flat out uint gEmitterSlot;
 flat out vec2 gEmittingUv;
 flat out uint gRadiantRank;
 flat out uint gEmitterCell;
+flat out uint gSimpleLava;
 #if ENABLE_COLOURED_LIGHTING == 1 || GI_QUALITY > 0
 #include "/lib/rt/emitters.glsl"
 #endif
@@ -146,6 +148,8 @@ flat out int gViewOccluder;
 flat out ivec3 gWindowMediumOwner;
 
 void main() {
+    int nativeMaterial = int(round(mc_Entity.x));
+    gSimpleLava = uint(isTerrainStage() && rtSimpleLavaBlock(nativeMaterial));
     gViewOccluder = int(isOpaqueTerrainStage() && !isCutoutTerrainStage());
 #if ENABLE_CHUNK_TRANSITION == 1 && defined(IRIS_FEATURE_FADE_VARIABLE)
     if (mc_chunkFade >= 0.0 && mc_chunkFade < 1.0) gViewOccluder = 0;
@@ -154,10 +158,10 @@ void main() {
     vec3 lpvCentre = (shadowModelViewInverse * modelViewMatrix
         * vec4(vaPosition + nativeModelOffset(), 1.0)).xyz + cameraPosition + at_midBlock.xyz / 64.0;
     lpvCaptureGeometry(lpvCentre, at_midBlock.xyz);
-    rtCaptureMaterial(lpvCentre, int(round(mc_Entity.x)), clamp(at_midBlock.w, 0.0, 15.0),
+    rtCaptureMaterial(lpvCentre, nativeMaterial, clamp(at_midBlock.w, 0.0, 15.0),
         mc_midTexCoord, abs(vaUV0 - mc_midTexCoord), vaColor.rgb,
         clamp(float(vaUV2.y) / 240.0, 0.0, 1.0), gRtEmission, gEmitterSlot, gEmittingUv, gRadiantRank);
-    gEmitterCell = gRtEmission > 0.0 ? wlKey(ivec3(floor(lpvCentre + 0.001))) : 0u;
+    gEmitterCell = gSimpleLava == 0u && gRtEmission > 0.0 ? wlKey(ivec3(floor(lpvCentre + 0.001))) : 0u;
 #else
     gRtEmission = 0.0;
     gEmitterCell = 0u;
@@ -166,14 +170,10 @@ void main() {
     gRadiantRank = 0u;
 #endif
 
-    float alias = mc_Entity.x == 106.0 ? 100.0 : mc_Entity.x;
-    if (alias >= 6000.0 && alias <= 6010.0) {
-        alias = alias == 6000.0 || alias == 6003.0 || alias == 6010.0 ? 101.0 : 102.0;
-    }
+    float alias = mc_Entity.x == 106.0 ? 100.0 : rtLegacyEmissiveAlias(mc_Entity.x);
     vec2 legacyEntity = vec2(alias, mc_Entity.y);
     // 1. 世界空间 -> 太阳的裁剪空间
     vec3 position = vec4(vaPosition + nativeModelOffset(), 1.0).xyz;
-    int nativeMaterial = int(round(mc_Entity.x));
     // A real glass face carries its block ID into both the triangle capture
     // and the shadow-map draw. All other casters retain their category tag.
     vCaster = glassBlock(nativeMaterial) ? float(nativeMaterial)
