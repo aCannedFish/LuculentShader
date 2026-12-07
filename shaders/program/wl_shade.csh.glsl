@@ -292,9 +292,50 @@ void wlAppendVisibility(uint rid, ivec3 receiver, uint emitter, uvec2 transfer) 
     wlFirstContribution[rid] = writeIndex + 1u;
 }
 
+// Complementary compact triangles cover the entire opaque unit face.
+bool wlCompleteOpaqueFace(uint mask) {
+    return (mask & 9u) == 9u || (mask & 6u) == 6u;
+}
+
+// Collect the six receiver boundaries that the original DDA would test in
+// its first bin. One compact face can reject many unrelated emitter bundles.
+uint wlReceiverOpaqueFaces(ivec3 receiver, uint slot, uint previousBank) {
+    ivec3 bin = receiver >> 1;
+    uint tile = wlFindLit(bin >> 2, previousBank);
+    if (tile >= wlTileCount || !wlSupportsBin(tile, previousBank, bin)) return 0u;
+    uint planes = wlBinHeads[wlBinAddress(tile, bin)] & ~wlBinNodeMask;
+    if (planes == 0u) return 0u;
+
+    uint ownFaces = wlFaceMasks[slot];
+    uint opaqueFaces = 0u;
+    for (int axis = 0; axis < 3; ++axis) {
+        int offset = receiver[axis] & 1;
+        uint shift = uint(4 * axis);
+        if ((planes & wlBinPlane(axis, offset)) != 0u && wlCompleteOpaqueFace((ownFaces >> shift) & 15u))
+            opaqueFaces |= 1u << uint(2 * axis);
+        if ((planes & wlBinPlane(axis, offset + 1)) == 0u) continue;
+        ivec3 neighbour = receiver;
+        ++neighbour[axis];
+        uint neighbourSlot = wlFindReceiver(neighbour);
+        if (neighbourSlot < wlReceiverCount && wlCompleteOpaqueFace((wlFaceMasks[neighbourSlot] >> shift) & 15u))
+            opaqueFaces |= 1u << uint(2 * axis + 1);
+    }
+    return opaqueFaces;
+}
+
+// The dominant axis is unchanged by the projected area taps. Require each
+// tap to cross that same face in its interior and before the ray endpoint.
+bool wlOpaqueFaceBlocksBundle(uint faces, vec3 delta, vec3 radius, int axis, int a, int b) {
+    uint side = uint(2 * axis + int(delta[axis] > 0.0));
+    if ((faces & (1u << side)) == 0u) return false;
+    float major = abs(delta[axis]);
+    float transverse = max(abs(delta[a]) + radius[a], abs(delta[b]) + radius[b]);
+    return major > 0.50025 && transverse < 0.9995 * major;
+}
+
 // Integrate the visible projected extent of each native emitter. Degenerate
 // projected axes collapse to their centre and require no duplicate rays.
-void wlEvaluateTile(uint tile, ivec3 receiver, uint rid, inout vec3 lobes[6]) {
+void wlEvaluateTile(uint tile, ivec3 receiver, uint rid, uint opaqueFaces, inout vec3 lobes[6]) {
     for (uint member = wlSourceTiles[tile].y; member != 0u;) {
         uint index = member - 1u;
         uvec4 source = wlSources[index];
@@ -317,6 +358,8 @@ void wlEvaluateTile(uint tile, ivec3 receiver, uint rid, inout vec3 lobes[6]) {
         vec3 radius = vec3(0.0);
         radius[a] = 0.27 * range[a];
         radius[b] = 0.27 * range[b];
+        if (opaqueFaces != 0u && wlOpaqueFaceBlocksBundle(opaqueFaces, delta, radius, axis, a, b))
+            continue;
         if (taps > 1 && wlEmptyBeam(receiver, 0.5 + delta - radius, 0.5 + delta + radius)) {
             tr = vec3(1.0);
         } else {
@@ -395,13 +438,14 @@ void wlShadeReceiver(uint slot, ivec3 cell, uint group, uint bank) {
         }
         return;
     }
+    uint opaqueFaces = wlReceiverOpaqueFaces(cell, slot, 1u - bank);
     if ((wlGroupFlags[group] & wlGroupCrowded) == 0u) {
         ivec3 octant = (cell >> 2) & 1;
         uint bit = 1u << uint(16 + octant.x + 2 * octant.y + 4 * octant.z);
         for (uint n = wlGroupHeads[group]; n != 0u;) {
             uvec2 item = wlGroupLinks[n - 1u];
             if ((item.y & bit) != 0u)
-                wlEvaluateTile(item.y & (wlTileCount - 1u), cell, rid, lobes);
+                wlEvaluateTile(item.y & (wlTileCount - 1u), cell, rid, opaqueFaces, lobes);
             n = item.x;
         }
     } else {
@@ -409,7 +453,7 @@ void wlShadeReceiver(uint slot, ivec3 cell, uint group, uint bank) {
         for (int j = 0; j < 125; ++j) {
             uint other = wlFindSourceTile(tile + ivec3(j % 5, (j / 5) % 5, j / 25) - 2);
             if (other < wlTileCount)
-                wlEvaluateTile(other, cell, rid, lobes);
+                wlEvaluateTile(other, cell, rid, opaqueFaces, lobes);
         }
     }
     for (int k = 0; k < 6; ++k)
