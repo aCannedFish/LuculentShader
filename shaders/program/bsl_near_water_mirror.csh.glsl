@@ -19,6 +19,7 @@ uniform sampler2D colortex9;
 #define RT_NATIVE_WATER_COVERAGE_WRITE
 #include "/lib/water/native_reflection_coverage.glsl"
 
+#if ENABLE_COLOURED_LIGHTING == 1 || GI_QUALITY > 0
 // Read the same current atlas rectangle proof used by world light capture.
 // An unknown row, a mask atlas or a newly seen rectangle remains unresolved.
 bool nearWaterOpaqueSprite(RtTriangle triangle) {
@@ -42,7 +43,6 @@ bool nearWaterOpaqueSprite(RtTriangle triangle) {
     }
     return false;
 }
-
 // The first experiment changes only genuinely offscreen source points.
 // Fade over a handful of actual viewport pixels at the screen boundary.
 float nearWaterOffscreenWeight(vec3 nativePoint) {
@@ -137,3 +137,6 @@ void main() {
         imageStore(colorimg15, pixel, vec4(traced.rgb + filled * colour, traced.a + filled));
     }
 }
+#else
+void main() {}
+#endif
