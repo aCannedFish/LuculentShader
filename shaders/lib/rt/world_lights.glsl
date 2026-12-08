@@ -62,6 +62,10 @@ uint wlReadSourceBoundsZ(uint index) {
 uint wlReadEmitterAnchor(uint index) {
     return wlIndexWords[11141136u + index];
 }
+uvec4 wlReadSpriteProof(uint index) {
+    uint first = 10813456u + 4u * index;
+    return uvec4(wlIndexWords[first], wlIndexWords[first + 1u], wlIndexWords[first + 2u], wlIndexWords[first + 3u]);
+}
 uvec2 wlReadSupport(uint index) {
     uint first = 10878992u + 2u * index;
     return uvec2(wlIndexWords[first], wlIndexWords[first + 1u]);
@@ -107,6 +111,7 @@ layout(std430, binding = 4) buffer WorldLightIndex {
 #define wlReadSourceBounds(index) wlSourceBounds[index]
 #define wlReadSourceBoundsZ(index) wlSourceBoundsZ[index]
 #define wlReadEmitterAnchor(index) wlEmitterAnchor[index]
+#define wlReadSpriteProof(index) wlSpriteProof[index]
 #define wlReadSupport(index) wlSupport[index]
 #endif
 

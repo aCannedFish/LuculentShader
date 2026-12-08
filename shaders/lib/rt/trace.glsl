@@ -23,6 +23,9 @@ struct RtHit {
 
 // Test a two-sided native triangle. The geometric normal always faces the
 // incoming ray. Cutout terrain uses the original UVs and active resource pack.
+#ifdef RT_NEAR_WATER_ALPHA_OPENING
+float rtWaterRejectedAlphaDistance;
+#endif
 bool rtIntersect(uint id, vec3 origin, vec3 ray, float low, bool lightRay, inout RtHit hit) {
     RtTriangle tri = rtTriangles[id];
 #ifdef RT_GI_SCALAR_ONLY
@@ -52,8 +55,14 @@ bool rtIntersect(uint id, vec3 origin, vec3 ray, float low, bool lightRay, inout
     } else {
         vec2 uv = unpackUnorm2x16(tri.uvA) * (1.0 - u - v)
             + unpackUnorm2x16(tri.uvB) * u + unpackUnorm2x16(tri.uvC) * v;
-        colour *= textureLod(rtBlockAtlas, uv, 0.0);
-        if (colour.a < 0.1) return false;
+        vec4 texel = textureLod(rtBlockAtlas, uv, 0.0);
+        colour *= texel;
+        if (colour.a < 0.1) {
+#ifdef RT_NEAR_WATER_ALPHA_OPENING
+            if (!lightRay && texel.a < 0.1) rtWaterRejectedAlphaDistance = min(rtWaterRejectedAlphaDistance, distance);
+#endif
+            return false;
+        }
         hit.atlasUv = uv;
     }
     hit.triangle = id;

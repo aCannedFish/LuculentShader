@@ -85,7 +85,11 @@ def verify_programs(root):
                     work.append(root/include[1:] if include.startswith("/") else name.parent/include)
             if entry.suffix==".csh":
                 reads_visible_gi = entry.name in ("deferred2.csh", "deferred2_a.csh") and root/"program/rt_surface_gi.csh.glsl" in seen
-                assert markers == ({stages[0]} if reads_visible_gi else set()), entry
+                reads_water_mirror = (
+                    entry == root / "composite10.csh"
+                    and root / "program/bsl_near_water_mirror.csh.glsl" in seen
+                )
+                assert markers == ({stages[0]} if reads_visible_gi or reads_water_mirror else set()), entry
             elif entry.name in ("shadow.vsh","shadow.gsh"):
                 assert markers=={stages[1]},entry
             elif root/"lib/rt/world_lights.glsl" in seen and entry.stem!="shadow":
