@@ -212,8 +212,8 @@ bool wlSameBlocker(uvec2 blocker, ivec3 receiver, vec3 ray, float distance, uint
 }
 
 // Recolour an unchanged light path without tracing its visibility again.
-vec3 wlToEmitter(uint index, ivec3 receiver, out vec3 extent) {
-    ivec3 cell = wlPosition(wlSources[index].x, receiver);
+vec3 wlToEmitter(uint index, uint key, ivec3 receiver, out vec3 extent) {
+    ivec3 cell = wlPosition(key, receiver);
     cell.y = wlSourceHeight[index];
     uvec3 bounds = uvec3(wlSourceBounds[index], wlSourceBoundsZ[index]);
     vec3 centre = wlEmitterCentre(bounds, wlEmitterAnchor[index], extent);
@@ -271,8 +271,8 @@ bool wlEmptyBeam(ivec3 cell, vec3 firstPoint, vec3 lastPoint) {
     return true;
 }
 
-// Compact storage changes neither diffuse irradiance nor RGB shadow transfer.
-void wlAppendVisibility(uint rid, ivec3 receiver, uint emitter, uvec2 transfer) {
+// Store an optional source-table hint alongside the original native identity.
+void wlAppendVisibility(uint rid, ivec3 receiver, uint emitter, uint sourceSlot, uvec2 transfer) {
     ivec3 delta = wlPosition(emitter, receiver) - receiver;
     uvec3 encoded = uvec3(delta + 16);
     uint steps = uint(clamp(round(wlUnpack(transfer).r * 4.0), 1.0, 4.0));
@@ -294,6 +294,10 @@ void wlAppendVisibility(uint rid, ivec3 receiver, uint emitter, uvec2 transfer) 
     if (!scalar) {
         bits |= 1u << 17u;
         wlVisibilityNodes[writeIndex + 1u] = transfer;
+    }
+    if (sourceSlot < wlSourceCount) {
+        previous |= wlVisibilitySlotValid | ((sourceSlot & 15u) << 24u);
+        bits |= (sourceSlot >> 4u) << 18u;
     }
     wlVisibilityNodes[writeIndex] = uvec2(previous, bits);
     wlFirstContribution[rid] = writeIndex + 1u;
@@ -348,7 +352,7 @@ void wlEvaluateTile(uint tile, ivec3 receiver, uint rid, uint opaqueFaces, inout
         uvec4 source = wlSources[index];
         member = source.w;
         vec3 range;
-        vec3 delta = wlToEmitter(index, receiver, range);
+        vec3 delta = wlToEmitter(index, source.x, receiver, range);
         float distance = length(delta);
         if (distance >= float(source.y))
             continue;
@@ -386,7 +390,7 @@ void wlEvaluateTile(uint tile, ivec3 receiver, uint rid, uint opaqueFaces, inout
             continue;
         uvec2 packedTransfer = wlPack(tr);
         wlAccumulateLobes(lobes, source, ray, distance, wlUnpack(packedTransfer));
-        wlAppendVisibility(rid, receiver, source.x, packedTransfer);
+        wlAppendVisibility(rid, receiver, source.x, index, packedTransfer);
     }
 }
 
@@ -421,20 +425,23 @@ void wlShadeReceiver(uint slot, ivec3 cell, uint group, uint bank) {
         for (uint head = previousHead; head != 0u;) {
             uint index;
             uvec2 item = wlLoadVisibilityNode(head, index);
-            head = item.x;
+            head = wlVisibilityNext(item);
             uint emitterKey = wlVisibilityKey(item, cell);
+            uint emitter = wlVisibilitySlot(item);
             uvec2 transfer = wlVisibilityValue(index, item.y);
             if (recolour) {
-                uint emitter = wlFindSource(emitterKey);
+                uint resolved;
+                uvec4 light = wlResolveVisibilitySource(emitter, emitterKey, resolved);
+                emitter = resolved;
                 if (emitter < wlSourceCount) {
                     vec3 extent;
-                    vec3 delta = wlToEmitter(emitter, cell, extent);
+                    vec3 delta = wlToEmitter(emitter, light.x, cell, extent);
                     float d = length(delta);
                     vec3 ray = d > 0.0 ? delta / d : vec3(0.0, 1.0, 0.0);
-                    wlAccumulateLobes(lobes, wlSources[emitter], ray, d, wlUnpack(transfer));
+                    wlAccumulateLobes(lobes, light, ray, d, wlUnpack(transfer));
                 }
             }
-            wlAppendVisibility(rid, cell, emitterKey, transfer);
+            wlAppendVisibility(rid, cell, emitterKey, emitter, transfer);
         }
         if (recolour) {
             for (int face = 0; face < 6; ++face)

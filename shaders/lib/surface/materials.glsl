@@ -93,30 +93,52 @@ vec3 materialLightSpecular(SurfaceMaterial m, vec3 normal, vec3 view,
     float visibility = 0.5 / max(gv + gl, 0.00001);
     return radiance * materialFresnel(m.f0, vh) * distribution * visibility * nl;
 }
-// 各向异性GGX。切线来自原生UV方向，提供刷纹方向的宽高光，不采样场景镜像。
-vec3 materialAnisotropicSpecular(SurfaceMaterial m, vec3 normal, vec3 tangent, vec3 view,
-                                vec3 light, vec3 radiance, float anisotropy) {
-    float nv = dot(normal, view);
-    float nl = dot(normal, light);
-    if (nv <= 0.0 || nl <= 0.0 || !any(greaterThan(radiance, vec3(0.0)))) return vec3(0.0);
+// 多个灯光共用片元的切线坐标系，光源面积仍独立扩展各自的 GGX 粗糙度。
+struct MaterialSpecularBasis {
+    vec3 tangent;
+    vec3 bitangent;
+    vec2 localView;
+    float viewCosine;
+    float aspect;
+};
+
+MaterialSpecularBasis materialSpecularBasis(vec3 normal, vec3 tangent, vec3 view, float anisotropy) {
     tangent = safeNormalize(tangent - normal * dot(normal, tangent),
         abs(normal.y) < 0.9 ? normalize(cross(normal, vec3(0.0, 1.0, 0.0)))
         : normalize(cross(normal, vec3(1.0, 0.0, 0.0))));
     vec3 bitangent = cross(normal, tangent);
-    float alpha = max(m.roughness * m.roughness, 0.01);
+    vec2 localView = vec2(dot(view, tangent), dot(view, bitangent));
     float aspect = sqrt(1.0 - 0.9 * clamp(anisotropy, 0.0, 0.9));
-    vec2 axes = vec2(alpha / aspect, alpha * aspect);
+    return MaterialSpecularBasis(tangent, bitangent, localView, dot(normal, view), aspect);
+}
+
+vec3 materialAnisotropicSpecularWithBasis(SurfaceMaterial m, MaterialSpecularBasis basis,
+                                         vec3 normal, vec3 view, vec3 light, vec3 radiance) {
+    float nv = basis.viewCosine;
+    float nl = dot(normal, light);
+    if (nv <= 0.0 || nl <= 0.0 || !any(greaterThan(radiance, vec3(0.0)))) return vec3(0.0);
+    float alpha = max(m.roughness * m.roughness, 0.01);
+    vec2 axes = vec2(alpha / basis.aspect, alpha * basis.aspect);
     vec3 halfVector = safeNormalize(view + light, normal);
-    vec2 h = vec2(dot(halfVector, tangent), dot(halfVector, bitangent)) / axes;
+    vec2 h = vec2(dot(halfVector, basis.tangent), dot(halfVector, basis.bitangent)) / axes;
     float nh = max(dot(normal, halfVector), 0.0);
     float denominator = dot(h, h) + nh * nh;
     float distribution = 1.0 / max(PI * axes.x * axes.y * denominator * denominator, 1e-8);
-    vec2 v = vec2(dot(view, tangent), dot(view, bitangent)) * axes;
-    vec2 l = vec2(dot(light, tangent), dot(light, bitangent)) * axes;
+    vec2 v = basis.localView * axes;
+    vec2 l = vec2(dot(light, basis.tangent), dot(light, basis.bitangent)) * axes;
     float lambdaV = sqrt(1.0 + dot(v, v) / max(nv * nv, 1e-8));
     float lambdaL = sqrt(1.0 + dot(l, l) / max(nl * nl, 1e-8));
     float masking = 2.0 / (lambdaV + lambdaL);
     return radiance * materialFresnel(m.f0, max(dot(view, halfVector), 0.0))
         * distribution * masking / max(4.0 * nv, 0.00001);
+}
+
+// 切线来自原生 UV 方向。太阳、月亮和其它单光源调用共用同一套 GGX 公式。
+vec3 materialAnisotropicSpecular(SurfaceMaterial m, vec3 normal, vec3 tangent, vec3 view,
+                                vec3 light, vec3 radiance, float anisotropy) {
+    if (dot(normal, view) <= 0.0 || dot(normal, light) <= 0.0 || !any(greaterThan(radiance, vec3(0.0))))
+        return vec3(0.0);
+    MaterialSpecularBasis basis = materialSpecularBasis(normal, tangent, view, anisotropy);
+    return materialAnisotropicSpecularWithBasis(m, basis, normal, view, light, radiance);
 }
 #endif

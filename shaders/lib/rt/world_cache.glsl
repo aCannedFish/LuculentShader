@@ -50,9 +50,13 @@ layout(std430, binding = 8) buffer WorldLightVisibility {
     uvec2 wlVisibilityNodes[];
 };
 
-// Both contribution banks fit below bit 31. An otherwise empty head can
+// Both contribution banks fit in 24 link bits. An otherwise empty head can
 // hold a scalar terminal directly; its next pointer is implicitly zero.
 const uint wlInlineVisibility = 0x80000000u;
+// Word X keeps the existing next link in bits 0–23, including its inline
+// flag in bit 31. Words X/Y also store a reusable 18-bit source slot.
+const uint wlVisibilityNextMask = 0x80ffffffu;
+const uint wlVisibilitySlotValid = 0x10000000u;
 
 uvec2 wlLoadVisibilityNode(uint link, out uint index) {
     if ((link & wlInlineVisibility) != 0u) {
@@ -63,10 +67,37 @@ uvec2 wlLoadVisibilityNode(uint link, out uint index) {
     return wlVisibilityNodes[index];
 }
 
-uint wlVisibilityKey(uvec2 node, ivec3 receiver) {
+uint wlVisibilityNext(uvec2 node) {
+    return node.x & wlVisibilityNextMask;
+}
+
+uint wlVisibilitySlot(uvec2 node) {
+    if ((node.x & wlVisibilitySlotValid) == 0u) return wlSourceCount;
+    return ((node.x >> 24u) & 15u) | ((node.y >> 18u) << 4u);
+}
+
+// Shadow registration is rebuilt each frame. A copied slot may have moved,
+// so the physical emitter key remains authoritative for every access.
+uvec4 wlResolveVisibilitySource(uint hint, uint key, out uint slot) {
+    if (hint < wlSourceCount) {
+        uvec4 light = wlReadSources(hint);
+        if (light.x == key) {
+            slot = hint;
+            return light;
+        }
+    }
+    slot = wlFindSource(key);
+    return slot < wlSourceCount ? wlReadSources(slot) : uvec4(0u);
+}
+
+ivec3 wlVisibilityCell(uvec2 node, ivec3 receiver) {
     uint bits = node.y;
     ivec3 delta = ivec3(bits & 31u, (bits >> 5u) & 31u, (bits >> 10u) & 31u) - 16;
-    return wlKey(receiver + delta);
+    return receiver + delta;
+}
+
+uint wlVisibilityKey(uvec2 node, ivec3 receiver) {
+    return wlKey(wlVisibilityCell(node, receiver));
 }
 
 uvec2 wlVisibilityValue(uint index, uint bits) {
