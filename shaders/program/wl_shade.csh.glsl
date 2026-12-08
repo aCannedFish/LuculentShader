@@ -2,6 +2,10 @@
 #include "/lib/lighting/local_volume.glsl"
 #include "/lib/rt/world_geometry.glsl"
 #include "/lib/rt/world_cache.glsl"
+#if SIMPLE_DIMENSION == -1 && ENABLE_COLOURED_LIGHTING == 1 && DEBUG_VIEW == 0
+#define WL_DENSE_GROUP_RANGE
+#include "/lib/rt/dense_group_range.glsl"
+#endif
 uniform sampler2D rtBlockAtlas;
 #include "/lib/rt/receiver_queue.glsl"
 #ifdef WL_DENSE_OPTICAL_DISPATCH
@@ -480,11 +484,23 @@ void wlShadeReceiver(uint slot, ivec3 cell, uint group, uint bank) {
     if ((wlGroupFlags[group] & wlGroupCrowded) == 0u) {
         ivec3 octant = (cell >> 2) & 1;
         uint bit = 1u << uint(16 + octant.x + 2 * octant.y + 4 * octant.z);
+#ifdef WL_DENSE_GROUP_RANGE
+        bool useFineSupport = wlCounts[0] >= wlDenseGroupMinimumSources;
+        ivec3 bin = (cell >> 1) & 3;
+        uint binBit = 1u << uint(bin.x + 4 * bin.y + 16 * (bin.z & 1));
+#endif
         for (uint n = wlGroupHeads[group]; n != 0u;) {
-            uvec2 item = wlGroupLinks[n - 1u];
-            if ((item.y & bit) != 0u)
-                wlEvaluateTile(item.y & (wlTileCount - 1u), cell, rid, opaqueFaces, lobes);
+            uint link = n - 1u;
+            uvec2 item = wlGroupLinks[link];
             n = item.x;
+            if ((item.y & bit) == 0u) continue;
+#ifdef WL_DENSE_GROUP_RANGE
+            // The producer uses the same emitter centres and radius as the
+            // per-lamp guard, with an expanded bound for the entire bin.
+            bool complete = (item.y & (bit << 8u)) != 0u;
+            if (useFineSupport && !complete && (wlDenseGroupSupport[link][bin.z >> 1] & binBit) == 0u) continue;
+#endif
+            wlEvaluateTile(item.y & (wlTileCount - 1u), cell, rid, opaqueFaces, lobes);
         }
     } else {
         // A crowded adjacency list still visits all physical source tiles.

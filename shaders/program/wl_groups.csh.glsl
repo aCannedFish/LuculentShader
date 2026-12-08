@@ -3,6 +3,10 @@
 #include "/lib/uniforms.glsl"
 #include "/lib/rt/world_lights.glsl"
 #include "/lib/rt/receiver_view.glsl"
+#if defined(WL_EXPAND) && SIMPLE_DIMENSION == -1 && ENABLE_COLOURED_LIGHTING == 1 && DEBUG_VIEW == 0
+#define WL_DENSE_GROUP_RANGE
+#include "/lib/rt/dense_group_range.glsl"
+#endif
 layout(local_size_x = 128) in;
 #ifdef WL_EXPAND
 const ivec3 workGroups = ivec3(4096, 1, 1);
@@ -40,12 +44,17 @@ uvec2 wlEmitterSupport(vec3 centre, float radius) {
 
 // Eight four-block octants fit alongside a 16-bit source-tile slot. Keep
 // the per-group support so a receiver need not visit unrelated emitters.
-uint wlGroupOctants(uvec2 support) {
+uint wlGroupOctants(uvec2 support, bool keepComplete) {
     uint octants = 0u;
     for (int i = 0; i < 4; ++i) {
         uint quarter = 0x00330033u << uint(2 * (i & 1) + 8 * (i >> 1));
         if ((support.x & quarter) != 0u) octants |= 1u << uint(i);
         if ((support.y & quarter) != 0u) octants |= 1u << uint(i + 4);
+        // A completely supported octant can skip the bin-mask load.
+        if (keepComplete) {
+            if ((support.x & quarter) == quarter) octants |= 1u << uint(i + 8);
+            if ((support.y & quarter) == quarter) octants |= 1u << uint(i + 12);
+        }
     }
     return octants;
 }
@@ -90,6 +99,11 @@ void main() {
     uint sourceTile = wlSourceTileList[i];
     ivec3 tile = wlPosition(wlSourceTiles[sourceTile].x, ivec3(floor(cameraPosition)) >> 3);
     uint bank = uint(frameCounter) & 1u;
+#ifdef WL_DENSE_GROUP_RANGE
+    bool keepFineSupport = wlCounts[0] >= wlDenseGroupMinimumSources;
+#else
+    const bool keepFineSupport = false;
+#endif
     for (int j = lane; j < 125; j += 8) {
         ivec3 neighbour = tile + ivec3(j % 5, (j / 5) % 5, j / 25) - 2;
         // Keep the whole near reflection domain and every visibility segment
@@ -123,7 +137,14 @@ void main() {
                     wlLitList[bank * wlTileCount + atomicAdd(wlCounts[2u + bank], 1u)] = slot;
                 uint link = atomicAdd(wlCounts[8], 1u);
                 if (link < wlGroupLinkCount) {
-                    uint group = sourceTile | (wlGroupOctants(support) << 16u);
+                    uint octants = wlGroupOctants(support, keepFineSupport);
+                    uint group = sourceTile | (octants << 16u);
+#ifdef WL_DENSE_GROUP_RANGE
+                    // All valid nodes are republished in this phase after the
+                    // original count reset, so neither stale nor crowded links are read.
+                    if (keepFineSupport && (octants & 255u) != (octants >> 8u))
+                        wlDenseGroupSupport[link] = support;
+#endif
                     wlGroupLinks[link] = uvec2(atomicExchange(wlGroupHeads[slot], link + 1u), group);
                 } else
                     atomicOr(wlGroupFlags[slot], wlGroupCrowded);
