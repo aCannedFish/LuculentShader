@@ -82,6 +82,20 @@ void rtCaptureTriangle() {
     if (litTriangle) wlStoreTriangle(tri, lo, hi);
     if (!nearTriangle) return;
     uint id = atomicAdd(rtTriangleCount, 1u);
-    if (id < rtTriangleLimit) rtTriangles[id] = tri;
-    else atomicOr(rtOverflow, 2u);
+    if (id >= rtTriangleLimit) {
+        atomicOr(rtOverflow, 2u);
+        return;
+    }
+    rtTriangles[id] = tri;
+#if SIMPLE_DIMENSION == 0 && (ENABLE_COLOURED_LIGHTING == 1 || GI_QUALITY > 0)
+    // World-lit ordinary triangles already request this exact atlas rectangle.
+    // A near triangle can still receive a water reflection outside those light tiles.
+    // The existing proof rechecks sprite opacity and leaves new requests cold.
+    if (!litTriangle && isEyeInWater == 0 && WATER_REFLECTION_STRENGTH > 0.0
+        && gViewOccluder[0] != 0 && gViewOccluder[1] != 0 && gViewOccluder[2] != 0
+        && gCaster[0] < 0.5 && (tri.flags & (23u | rtTriangleLavaBit)) == 0u
+        && (tri.tint >> 24u) == 255u) {
+        wlSpriteState(tri);
+    }
+#endif
 }
