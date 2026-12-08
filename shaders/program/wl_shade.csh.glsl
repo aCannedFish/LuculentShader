@@ -344,9 +344,18 @@ bool wlOpaqueFaceBlocksBundle(uint faces, vec3 delta, vec3 radius, int axis, int
     return major > 0.50025 && transverse < 0.9995 * major;
 }
 
+#if SIMPLE_DIMENSION == -1 && ENABLE_COLOURED_LIGHTING == 1
+#include "/lib/rt/tile_blocker.glsl"
+#endif
+
 // Integrate the visible projected extent of each native emitter. Degenerate
 // projected axes collapse to their centre and require no duplicate rays.
 void wlEvaluateTile(uint tile, ivec3 receiver, uint rid, uint opaqueFaces, inout vec3 lobes[6]) {
+#if SIMPLE_DIMENSION == -1 && ENABLE_COLOURED_LIGHTING == 1
+    bool shareTileBlocker = wlCounts[0] >= wlTileBlockerMinimumSources;
+    uvec2 rememberedFace = uvec2(0u);
+    uint rememberedSource = 0u;
+#endif
     for (uint member = wlSourceTiles[tile].y; member != 0u;) {
         uint index = member - 1u;
         uvec4 source = wlSources[index];
@@ -374,6 +383,10 @@ void wlEvaluateTile(uint tile, ivec3 receiver, uint rid, uint opaqueFaces, inout
         if (taps > 1 && wlEmptyBeam(receiver, 0.5 + delta - radius, 0.5 + delta + radius)) {
             tr = vec3(1.0);
         } else {
+#if SIMPLE_DIMENSION == -1 && ENABLE_COLOURED_LIGHTING == 1
+            if (rememberedFace.x != 0u && wlTileBlockerAdjacent(rememberedSource, source.x)
+                && wlTileBlockerCoversBundle(rememberedFace, receiver, delta, radius)) continue;
+#endif
             uvec2 blocker = uvec2(0u);
             for (int k = 0; k < taps; ++k) {
                 vec3 aim = delta;
@@ -381,8 +394,19 @@ void wlEvaluateTile(uint tile, ivec3 receiver, uint rid, uint opaqueFaces, inout
                 aim[b] += range[b] * ((k / width) == 0 ? -0.27 : 0.27);
                 float d = length(aim);
                 vec3 direction = aim / max(d, 0.0001);
-                if (!wlSameBlocker(blocker, receiver, direction, d, source.x))
+                if (!wlSameBlocker(blocker, receiver, direction, d, source.x)) {
                     tr += wlTransmission(receiver, direction, d, source.x, blocker);
+#if SIMPLE_DIMENSION == -1 && ENABLE_COLOURED_LIGHTING == 1
+                    if (shareTileBlocker && blocker.y != 0u) {
+                        // Only an actual traversal may start or extend reuse.
+                        if (all(equal(blocker, rememberedFace))
+                            || (rememberedFace.x == 0u && wlTileBlockerAvailable(blocker, receiver, 1u - (uint(frameCounter) & 1u)))) {
+                            rememberedFace = blocker;
+                            rememberedSource = source.x;
+                        }
+                    }
+#endif
+                }
             }
             tr /= float(taps);
         }
