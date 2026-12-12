@@ -53,9 +53,9 @@ layout(std430, binding = 8) buffer WorldLightVisibility {
 // Both contribution banks fit in 24 link bits. An otherwise empty head can
 // hold a scalar terminal directly; its next pointer is implicitly zero.
 const uint wlInlineVisibility = 0x80000000u;
-// Word X keeps the existing next link in bits 0–23, including its inline
-// flag in bit 31. Words X/Y also store a reusable 18-bit source slot.
-const uint wlVisibilityNextMask = 0x80ffffffu;
+// Bits 0–23 hold the address. Bit 31 marks an inline tail and bit 30
+// marks a link to a plane. Neither flag overlaps the 18-bit source hint.
+const uint wlVisibilityNextMask = 0xc0ffffffu;
 const uint wlVisibilitySlotValid = 0x10000000u;
 
 #if SIMPLE_DIMENSION == -1 && ENABLE_COLOURED_LIGHTING == 1 && DEBUG_VIEW == 0
@@ -68,7 +68,7 @@ uvec2 wlLoadVisibilityNode(uint link, out uint index) {
         index = 0u;
         return uvec2(0u, link & ~wlInlineVisibility);
     }
-    index = link - 1u;
+    index = (link & 0xffffffu) - 1u;
     return wlVisibilityNodes[index];
 }
 

@@ -314,15 +314,27 @@ void wlAppendVisibility(uint rid, ivec3 receiver, uint emitter, uint sourceSlot,
 }
 
 #ifdef WL_PLANAR_VISIBILITY
-// Header and mask share the same arena as ordinary tinted nodes. A copied
-// header keeps its relative coordinates but gets a fresh next link.
+// Each invocation builds its receiver's plane prefix separately. This lets
+// adjacent receivers match planes even across different scalar occluders.
+uint wlPlaneHead;
+uint wlPlaneTail;
+
 void wlAppendPlane(uint rid, uvec2 header, uvec2 mask) {
     uint writeIndex;
     if (!wlReserveVisibility(rid, 2u, writeIndex)) return;
-    header.x = (header.x & ~wlVisibilityNextMask) | wlFirstContribution[rid];
+    header.x = (header.x & ~wlVisibilityNextMask) | wlPlaneHead;
     wlVisibilityNodes[writeIndex] = header;
     wlVisibilityNodes[writeIndex + 1u] = mask;
-    wlFirstContribution[rid] = writeIndex + 1u;
+    if (wlPlaneHead == 0u) wlPlaneTail = writeIndex;
+    wlPlaneHead = wlPlaneLink | (writeIndex + 1u);
+}
+
+// Join the two lists only after both are complete. The oldest plane always
+// starts with a zero next link and may now point directly to an inline tail.
+void wlPublishPlanes(uint rid) {
+    if (wlPlaneHead == 0u) return;
+    wlVisibilityNodes[wlPlaneTail].x |= wlFirstContribution[rid];
+    wlFirstContribution[rid] = wlPlaneHead;
 }
 
 // The first eligible lamp fixes the colour and height. Never mix different
@@ -507,6 +519,9 @@ void wlShadeReceiver(uint slot, ivec3 cell, uint group, uint bank) {
     uint rid = bank * wlReceiverCount + slot;
     uint oldRid = (1u - bank) * wlReceiverCount + slot;
     wlFirstContribution[rid] = 0u;
+#ifdef WL_PLANAR_VISIBILITY
+    wlPlaneHead = 0u;
+#endif
     uvec3 signature = wlTileSignature[group].xyz;
     uvec4 old = wlHistory[slot];
     bool recolour = wlPreviousColour[slot] != signature.z;
@@ -562,6 +577,9 @@ void wlShadeReceiver(uint slot, ivec3 cell, uint group, uint bank) {
             if (recolour) emitter = wlRecolourVisible(cell, emitterKey, emitter, transfer, lobes);
             wlAppendVisibility(rid, cell, emitterKey, emitter, transfer);
         }
+#ifdef WL_PLANAR_VISIBILITY
+        wlPublishPlanes(rid);
+#endif
         if (recolour) {
             for (int face = 0; face < 6; ++face)
                 wlLobes[slot * 6u + uint(face)] = wlPack(lobes[face]);
@@ -601,6 +619,9 @@ void wlShadeReceiver(uint slot, ivec3 cell, uint group, uint bank) {
                 wlEvaluateTile(other, cell, rid, opaqueFaces, lobes);
         }
     }
+#ifdef WL_PLANAR_VISIBILITY
+    wlPublishPlanes(rid);
+#endif
     for (int k = 0; k < 6; ++k)
         wlLobes[slot * 6u + uint(k)] = wlPack(lobes[k]);
 }

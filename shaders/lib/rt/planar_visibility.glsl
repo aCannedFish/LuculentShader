@@ -1,6 +1,8 @@
 // One bit per fully visible level-15 unit top face in an 8x8 source tile.
 // Bit 29 is outside the 24-bit next link, inline tail and source-slot hint.
 const uint wlPlanarFlag = 0x20000000u;
+// A tagged link can be tested before reading the target record.
+const uint wlPlaneLink = 0x40000000u;
 
 // The native tile list spans at most two neighbouring tiles in each axis.
 // All represented emitters share the exact height and 24-bit radiant colour.
