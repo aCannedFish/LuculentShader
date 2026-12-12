@@ -7,6 +7,7 @@
 #include "/lib/rt/dense_group_range.glsl"
 #include "/lib/rt/receiver_reach.glsl"
 #include "/lib/rt/changed_paths.glsl"
+#include "/lib/rt/bin_packets.glsl"
 #endif
 uniform sampler2D rtBlockAtlas;
 #include "/lib/rt/receiver_queue.glsl"
@@ -76,10 +77,65 @@ bool wlHit(RtTriangle tri, uint emitter, vec3 start, vec3 ray, float low, inout 
     return true;
 }
 
+#ifdef WL_DENSE_GROUP_RANGE
+// Intersect the segment's axis intervals with the conservative bounds of
+// 32 triangles at once. Only surviving bits require an actual triangle read.
+uint wlPacketCandidates(uint base, uvec3 lower, uvec3 upper) {
+    uint bits = 0xffffffffu;
+    for (int axis = 0; axis < 3; ++axis) {
+        uint offset = base + uint(axis) * 16u;
+        bits &= wlBinLinks[offset + upper[axis]].x;
+        bits &= wlBinLinks[offset + 15u - lower[axis]].y;
+    }
+    return bits;
+}
+
+bool wlTracePackets(uint header, uint emitter, vec3 start, vec3 ray, float end, ivec3 bin,
+                    inout float low, inout vec3 transfer, out uint blocker) {
+    blocker = 0u;
+    vec3 origin = start - vec3(2 * bin - ivec3(floor(cameraPosition)));
+    vec3 first = origin + ray * low;
+    vec3 last = origin + ray * end;
+    uvec3 lower = wlBinBands(min(first, last) - 0.002);
+    uvec3 upper = wlBinBands(max(first, last) + 0.002);
+    uint packets = wlBinLinks[header].y;
+    while (low < end) {
+        float nearest = end;
+        vec3 colour = vec3(1.0);
+        bool found = false;
+        for (uint i = 0u; i < packets; ++i) {
+            uint base = header + 1u + i * wlPacketWords;
+            uint bits = wlPacketCandidates(base, lower, upper);
+            while (bits != 0u) {
+                uint lane = uint(findLSB(bits));
+                bits &= bits - 1u;
+                uint id = wlBinLinks[base + wlPacketIds + (lane >> 1u)][lane & 1u];
+                vec3 tr;
+                if (!wlHit(wlTriangles[id], emitter, start, ray, low, nearest, tr)) continue;
+                if (all(equal(tr, vec3(0.0)))) {
+                    blocker = id + 1u;
+                    return false;
+                }
+                colour = tr;
+                found = true;
+            }
+        }
+        if (!found) break;
+        transfer *= colour;
+        low = nearest + 0.001;
+    }
+    return true;
+}
+#endif
+
 // Intersect exact triangles once per two-block interval. A glass crossing at
 // a shared bin edge advances the lower bound for the next interval as well.
-bool wlTraceBin(uint head, uint emitter, vec3 start, vec3 ray, float end,
+bool wlTraceBin(uint head, uint emitter, vec3 start, vec3 ray, float end, ivec3 bin,
                 inout float low, inout vec3 transfer, out uint blocker) {
+#ifdef WL_DENSE_GROUP_RANGE
+    if (head > wlBinLinkLimit)
+        return wlTracePackets(head - wlBinLinkLimit, emitter, start, ray, end, bin, low, transfer, blocker);
+#endif
     blocker = 0u;
     while (head != 0u && low < end) {
         float nearest = end;
@@ -146,7 +202,7 @@ vec3 wlTransmission(ivec3 cell, vec3 ray, float distance, uint emitter, out uvec
             afterGlass = max(afterGlass, low);
             uint triangle = 0u;
             if (!wlTraceBin(binData & wlBinNodeMask, emitter, start, ray,
-                            min(binExit + 0.0001, distance), afterGlass, transfer, triangle)) {
+                            min(binExit + 0.0001, distance), bin, afterGlass, transfer, triangle)) {
                 blocker.x = triangle;
                 return vec3(0.0);
             }

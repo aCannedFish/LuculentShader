@@ -157,6 +157,17 @@ def verify(root):
     lookup,index_words=layout(index,"WorldLightIndex")
     result,cache_words=layout(cache,"WorldLightCache")
     bins,geometry_words=layout(geometry,"WorldLightGeometry")
+    # Packed list heads sit strictly above the highest one-based link.
+    # They must fit below the compact-face bits in the same uint.
+    link_limit = int(re.search(r"wlBinLinkLimit = (\d+)u;", geometry)[1])
+    head_bits = int(re.search(r"wlBinNodeMask = \(1u << (\d+)u\)", geometry)[1])
+    assert bins["wlBinLinks"][3] == link_limit == 1 << (head_bits - 1)
+    packets = (rt / "bin_packets.glsl").read_text(encoding="utf8")
+    packet_width = int(re.search(r"wlPacketWidth = (\d+)u;", packets)[1])
+    packet_words = int(re.search(r"wlPacketWords = (\d+)u;", packets)[1])
+    packet_ids = int(re.search(r"wlPacketIds = (\d+)u;", packets)[1])
+    assert packet_width == 32 and packet_ids == 3 * 16
+    assert packet_words == packet_ids + packet_width // 2
     assert result["wlLobes"][2]==2 and bins["wlTriangles"][2]==16
     for binding,expected in ((4,index_words*4),(6,cache_words*4)):
         if binding==6 and "wlContributions" in result:

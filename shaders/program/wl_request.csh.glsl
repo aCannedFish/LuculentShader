@@ -8,6 +8,11 @@ const ivec3 workGroups = ivec3(8192, 1, 1);
 
 void main() {
     uint i = gl_GlobalInvocationID.x;
+#if SIMPLE_DIMENSION == -1 && defined(WL_MEASURE_RECEIVER_STATS)
+    // Packet construction has finished. Return its scratch counter to
+    // the cache-hit observer before the first receiver can be shaded.
+    if (i == 0u) wlCounts[11] = 0u;
+#endif
     if (i >= wlCounts[6]) return;
     uint slot = wlReceiverList[i];
     ivec3 cell = wlPosition(wlReceiverKeys[slot], ivec3(floor(cameraPosition)));
