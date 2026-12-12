@@ -3,6 +3,11 @@
 // Scrolling, world-aligned probes. The exact world key protects reused ring
 // slots at negative coordinates and across camera teleports.
 const ivec3 rtProbeCount = ivec3(16, 8, 16);
+#if SIMPLE_DIMENSION == -1
+// Bit 4 of the adjacency word certifies zero RGB at every interpolation
+// corner. The three connection bits and the chromatic flag remain separate.
+const uint rtDarkProbeGroup = 16u;
+#endif
 // Keep the native ray loop shared when a driver specialises small constant loops.
 uniform int rtInterpolationCorners;
 struct RtProbe {

@@ -15,6 +15,20 @@ shared uint hasColour;
 shared uint unoccludedLinks;
 shared vec3 endpoints[8];
 
+#if SIMPLE_DIMENSION == -1
+// A probe may retain history even when no emitter was registered this frame.
+// Test the six actual RGB lobes after the probe update, including ring slots
+// whose stale data can only prevent this shortcut. Alpha stores relocation.
+shared uint cornerLit[8];
+uint rtCornerHasLight(ivec3 key) {
+    int slot = rtProbeIndex(key);
+    for (int face = 0; face < 6; ++face) {
+        if (any(notEqual(rtProbes[slot].energy[face].rgb, vec3(0.0)))) return 1u;
+    }
+    return 0u;
+}
+#endif
+
 // An empty indexed macrocell contains no native triangles. When the box of
 // every receiver and valid endpoint lies in such cells, every segment inside
 // it is unobstructed. Unknown, incomplete and out-of-volume paths use the DDA.
@@ -43,6 +57,10 @@ void main() {
     ivec3 base = rtProbeBase(cameraCell) - rtProbeCount / 2 + ivec3(gl_WorkGroupID);
     ivec3 cell = base * 4 + 2 + ivec3(gl_LocalInvocationID);
     uint index = gl_LocalInvocationIndex;
+#if SIMPLE_DIMENSION == -1
+    if (index < 8u)
+        cornerLit[index] = rtCornerHasLight(base + rtProbeCorner(int(index)));
+#endif
     if (index == 0u) {
         uint signature = rtPositionHash(base);
         uint valid = 0u;
@@ -89,9 +107,19 @@ void main() {
     }
     barrier();
     int slot = rtProbeLinkIndex(cell);
+    uint energyFlag = 0u;
+#if SIMPLE_DIMENSION == -1
+    uint lit = cornerLit[0] | cornerLit[1] | cornerLit[2] | cornerLit[3]
+             | cornerLit[4] | cornerLit[5] | cornerLit[6] | cornerLit[7];
+    energyFlag = lit == 0u ? rtDarkProbeGroup : 0u;
+#endif
     if (linkAction == reuseLinks) {
         // A moving or partially rebuilt capture can stop seeing glass while
         // a still-valid group retains its previously measured coloured links.
+#if SIMPLE_DIMENSION == -1
+        // Irradiance can change independently of the visibility signature.
+        rtProbeAdjacent[slot] = (rtProbeAdjacent[slot] & ~rtDarkProbeGroup) | energyFlag;
+#endif
         if ((rtProbeAdjacent[slot] & 8u) != 0u) atomicOr(hasColour, 1u);
         barrier();
         if (gl_LocalInvocationIndex == 0u && hasColour != 0u)
@@ -100,7 +128,7 @@ void main() {
     }
     if (linkAction == clearLinks) {
         rtProbeLinks[slot] = unoccludedLinks;
-        rtProbeAdjacent[slot] = validCorners != 0u ? 7u : 0u;
+        rtProbeAdjacent[slot] = (validCorners != 0u ? 7u : 0u) | energyFlag;
         return;
     }
     vec3 origin = vec3(cell - cameraCell) + 0.5;
@@ -124,7 +152,7 @@ void main() {
         if (rtSceneHit(origin, direction, 0.9999, true, hit) == RT_CLEAR)
             adjacent |= 1u << uint(axis);
     }
-    rtProbeAdjacent[slot] = adjacent;
+    rtProbeAdjacent[slot] = adjacent | energyFlag;
     if (chromatic) atomicOr(hasColour, 1u);
     barrier();
     if (gl_LocalInvocationIndex == 0u && hasColour != 0u)

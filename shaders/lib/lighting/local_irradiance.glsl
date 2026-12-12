@@ -265,6 +265,11 @@ vec3 rtGiAtReceiver(vec3 viewPosition, vec3 normal, vec3 receiverNormal) {
 
     ivec3 base = rtProbeBase(cell);
     if (!rtSameLinkGroup(base)) RT_GI_EMPTY;
+#if SIMPLE_DIMENSION == -1
+    // Adjacent cells adjust visibility to these same eight corners. When
+    // all six lobes at each are black, even a direct recovery ray adds zero.
+    if ((rtProbeAdjacent[rtProbeLinkIndex(cell)] & rtDarkProbeGroup) != 0u) RT_GI_EMPTY;
+#endif
     RtLinkBits links = rtSurfaceLinkWords(rtProbeLinkIndex(cell));
     ivec3 nativeCell = cell - lpvOrigin(cameraPosition);
     bool traceFromSurface = false;
