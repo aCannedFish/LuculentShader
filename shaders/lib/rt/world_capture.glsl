@@ -1,4 +1,8 @@
 #include "/lib/rt/world_faces.glsl"
+#if SIMPLE_DIMENSION == -1 && ENABLE_COLOURED_LIGHTING == 1 && DEBUG_VIEW == 0
+#define WL_DENSE_GROUP_RANGE
+#include "/lib/rt/dense_group_range.glsl"
+#endif
 uniform sampler2D rtBlockAtlas;
 
 // Sodium may batch masked sprites with solid terrain. Request a proof for the
@@ -169,6 +173,19 @@ void wlStoreTriangle(RtTriangle tri, vec3 lo, vec3 hi) {
                 if (tile >= wlTileCount)
                     continue;
                 atomicAdd(wlGeometryHashWord(tile), wlHash(signature));
+#ifdef WL_DENSE_GROUP_RANGE
+                // The ordinary hash still covers all geometry for GI. Keep the
+                // animated and alpha-tested subset removable for direct rays.
+                if ((tri.flags & 8u) == 0u) {
+                    ivec3 base = 2 * (camera - ivec3(x, y, z) * 8);
+                    ivec3 lower = base + ivec3(floor(2.0 * (lo - 0.01)));
+                    ivec3 upper = base + ivec3(floor(2.0 * (hi + 0.01)));
+                    uvec3 mask = wlHalfCellMask(lower, upper);
+                    atomicAdd(wlShadowBounds[tile].x, wlHash(signature));
+                    atomicOr(wlShadowBounds[tile].y, mask.x | (mask.z << 16u));
+                    atomicOr(wlShadowBounds[tile].z, mask.y);
+                }
+#endif
                 if (!stored) {
                     ivec3 origin = ivec3(x, y, z) * 4;
                     wlInvalidateBins(tile, bank, wlBinBox(max(firstBin - origin, ivec3(0)),

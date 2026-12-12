@@ -3,7 +3,7 @@
 #include "/lib/uniforms.glsl"
 #include "/lib/rt/world_lights.glsl"
 #include "/lib/rt/receiver_view.glsl"
-#if defined(WL_EXPAND) && SIMPLE_DIMENSION == -1 && ENABLE_COLOURED_LIGHTING == 1 && DEBUG_VIEW == 0
+#if SIMPLE_DIMENSION == -1 && ENABLE_COLOURED_LIGHTING == 1 && DEBUG_VIEW == 0
 #define WL_DENSE_GROUP_RANGE
 #include "/lib/rt/dense_group_range.glsl"
 #endif
@@ -77,6 +77,16 @@ void main() {
     for (uint n = 0u; n < wlProbeBudget(); ++n) {
         uint seen = atomicCompSwap(wlSourceTiles[slot].x, 0u, key);
         if (seen == 0u || seen == key) {
+#ifdef WL_DENSE_GROUP_RANGE
+            // All sampled endpoints lie inside their own native block.
+            uvec3 bits = uvec3(1u) << (uvec3(world) & 7u);
+            atomicOr(wlShadowBounds[slot].w, bits.x | (bits.y << 8u) | (bits.z << 16u));
+            // A moved slot counts as a change. The ranking byte does not
+            // enter the actual colour calculation.
+            uvec2 old = wlPreviousSource[source];
+            if (old.x != wlSources[source].x || ((old.y ^ wlSources[source].z) & 0xffffffu) != 0u)
+                atomicOr(wlChangedLevels[slot].x, wlLevelBit(wlSources[source].y));
+#endif
             uvec3 bounds = uvec3(wlSourceBounds[source], wlSourceBoundsZ[source]);
             uint anchor = wlHasCompactEmitter(bounds) ? wlEmitterAnchor[source] : 0u;
             atomicAdd(wlSourceHash[slot].y, wlHash(wlSources[source].x ^ (wlSources[source].z & 0xffffffu)));

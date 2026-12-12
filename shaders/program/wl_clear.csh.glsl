@@ -4,6 +4,10 @@
 #include "/lib/rt/world_geometry.glsl"
 #include "/lib/rt/lava_light_storage.glsl"
 #include "/lib/rt/receiver_queue.glsl"
+#if SIMPLE_DIMENSION == -1 && ENABLE_COLOURED_LIGHTING == 1 && DEBUG_VIEW == 0
+#define WL_DENSE_GROUP_RANGE
+#include "/lib/rt/dense_group_range.glsl"
+#endif
 layout(local_size_x = 128) in;
 const ivec3 workGroups = ivec3(8192, 1, 1);
 uniform sampler2D rtBlockAtlas;
@@ -43,6 +47,9 @@ void main() {
     if (i < wlSpriteCount)
         wlCheckSprite(i);
     if (i < wlSourceCount) {
+#ifdef WL_DENSE_GROUP_RANGE
+        wlPreviousSource[i] = wlSources[i].xz;
+#endif
         wlSources[i] = uvec4(0u);
         wlSourceBounds[i] = uvec2(0u);
         wlSourceBoundsZ[i] = 0u;
@@ -54,6 +61,10 @@ void main() {
         wlFaceMasks[i] = 0u;
     }
     if (i < wlTileCount) {
+#ifdef WL_DENSE_GROUP_RANGE
+        wlShadowBounds[i] = uvec4(0u);
+        wlChangedLevels[i] = uvec2(0u);
+#endif
         wlSourceTiles[i] = uvec2(0u);
         wlGeometryHash[i] = 0u;
         wlSourceHash[i] = uvec2(0u);

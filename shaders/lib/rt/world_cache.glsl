@@ -24,7 +24,7 @@ layout(std430, binding = 6) buffer WorldLightCache {
     uvec2 wlLobes[6291456]; // six RGB half-float lobes per receiver
     uint wlFirstContribution[2097152];
     uvec4 wlHistory[1048576]; // world key, geometry signature, light signature, frame
-    uint wlPreviousColour[1048576];
+    uint wlPreviousColour[1048576]; // visible level mask in the Nether, colour signature elsewhere
 };
 #define wlReadLobes(index) wlLobes[index]
 #define wlReadFirstContribution(index) wlFirstContribution[index]

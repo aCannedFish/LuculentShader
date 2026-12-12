@@ -318,6 +318,7 @@ void wlAppendVisibility(uint rid, ivec3 receiver, uint emitter, uint sourceSlot,
 // adjacent receivers match planes even across different scalar occluders.
 uint wlPlaneHead;
 uint wlPlaneTail;
+uint wlVisibleLevels;
 
 void wlAppendPlane(uint rid, uvec2 header, uvec2 mask) {
     uint writeIndex;
@@ -478,6 +479,11 @@ void wlEvaluateTile(uint tile, ivec3 receiver, uint rid, uint opaqueFaces, inout
         if (max(tr.x, max(tr.y, tr.z)) <= 0.0)
             continue;
         uvec2 packedTransfer = wlPack(tr);
+#ifdef WL_DENSE_GROUP_RANGE
+        // Record geometric visibility, including lamps whose RGB happens
+        // to be black now but can brighten without a new visibility query.
+        wlVisibleLevels |= wlLevelBit(source.y);
+#endif
         wlAccumulateLobes(lobes, source, ray, distance, wlUnpack(packedTransfer));
 #ifdef WL_PLANAR_VISIBILITY
         // Keep the inline tail. Only group exact, equally coloured unit faces
@@ -522,10 +528,22 @@ void wlShadeReceiver(uint slot, ivec3 cell, uint group, uint bank) {
 #ifdef WL_PLANAR_VISIBILITY
     wlPlaneHead = 0u;
 #endif
+#ifdef WL_DENSE_GROUP_RANGE
+    // The probe pass retains the complete geometry signature in X.
+    uvec3 signature = wlTileSignature[group].wyz;
+#else
     uvec3 signature = wlTileSignature[group].xyz;
+#endif
     uvec4 old = wlHistory[slot];
+#ifdef WL_DENSE_GROUP_RANGE
+    // Reuse only follows a matching shape, visibility and frame below.
+    // A colour change on an entirely invisible level then has no effect.
+    bool recolour = (wlPreviousColour[slot] & wlChangedLevels[group].y) != 0u;
+    wlVisibleLevels = 0u;
+#else
     bool recolour = wlPreviousColour[slot] != signature.z;
     wlPreviousColour[slot] = signature.z;
+#endif
     wlHistory[slot] = uvec4(wlReceiverKeys[slot], signature.xy, uint(frameCounter));
     vec3 lobes[6];
     for (int face = 0; face < 6; ++face) lobes[face] = vec3(0.0);
@@ -621,6 +639,7 @@ void wlShadeReceiver(uint slot, ivec3 cell, uint group, uint bank) {
     }
 #ifdef WL_PLANAR_VISIBILITY
     wlPublishPlanes(rid);
+    wlPreviousColour[slot] = wlVisibleLevels;
 #endif
     for (int k = 0; k < 6; ++k)
         wlLobes[slot * 6u + uint(k)] = wlPack(lobes[k]);

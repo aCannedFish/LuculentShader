@@ -4,6 +4,27 @@
 #include "/lib/uniforms.glsl"
 #include "/lib/rt/world_lights.glsl"
 #include "/lib/rt/receiver_view.glsl"
+#if SIMPLE_DIMENSION == -1 && ENABLE_COLOURED_LIGHTING == 1 && DEBUG_VIEW == 0
+#define WL_DENSE_GROUP_RANGE
+#include "/lib/rt/dense_group_range.glsl"
+// One invocation owns a receiver tile. Bounds stay on the integer lattice
+// to preserve half-cell precision at large positive and negative coordinates.
+ivec3 wlRayFirst;
+ivec3 wlRayLast;
+uint wlIncidentChanges;
+
+// Skip only the dynamic part of a tile when one separating axis proves
+// that no segment from any receiver centre to any source can reach it.
+uint wlDirectGeometry(uint slot, ivec3 tile) {
+    uint full = wlGeometryHash[slot];
+    uvec3 dynamicData = wlShadowBounds[slot].xyz;
+    if (dynamicData.x == 0u) return full;
+    uvec3 mask = wlHalfCellMask(wlRayFirst - tile * 16, wlRayLast - tile * 16);
+    uvec3 occupied = uvec3(dynamicData.y & 0xffffu, dynamicData.z, dynamicData.y >> 16u);
+    bool outside = any(equal(mask & occupied, uvec3(0u)));
+    return outside ? full - dynamicData.x : full;
+}
+#endif
 layout(local_size_x = 64) in;
 const ivec3 workGroups = ivec3(1024, 1, 1);
 
@@ -14,6 +35,13 @@ void wlIncludeGroup(uint source, ivec3 receiver, inout ivec3 first, inout ivec3 
     ivec3 tile = wlPosition(key, receiver);
     first = min(first, tile);
     last = max(last, tile);
+#ifdef WL_DENSE_GROUP_RANGE
+    uint lanes = wlShadowBounds[source].w;
+    wlIncidentChanges |= wlChangedLevels[source].x;
+    uvec3 occupied = (uvec3(lanes) >> uvec3(0, 8, 16)) & 255u;
+    wlRayFirst = min(wlRayFirst, tile * 16 + 2 * findLSB(occupied));
+    wlRayLast = max(wlRayLast, tile * 16 + 2 * (findMSB(occupied) + 1));
+#endif
     signature += uvec2(wlHash(key ^ wlSourceHash[source].x), wlHash(key ^ wlSourceHash[source].y));
 }
 
@@ -32,6 +60,12 @@ void main() {
 
     ivec3 first = tile;
     ivec3 last = tile;
+#ifdef WL_DENSE_GROUP_RANGE
+    wlRayFirst = tile * 16 + 1;
+    wlRayLast = tile * 16 + 15;
+    wlIncidentChanges = 0u;
+    uint direct = 0u;
+#endif
     uvec2 sources = uvec2(0u);
     if ((wlGroupFlags[slot] & wlGroupCrowded) == 0u) {
         for (uint node = wlGroupHeads[slot]; node != 0u;) {
@@ -56,12 +90,20 @@ void main() {
                 uint geo = wlFindLit(neighbour, 1u - bank);
                 if (geo < wlTileCount) {
                     uvec2 covered = wlSupport[(1u - bank) * wlTileCount + geo];
-                    geometry += wlHash(wlGeometryHash[geo] ^ wlKey(neighbour)
-                        ^ wlHash(covered.x) ^ wlHash(covered.y + 1u)
-                        ^ (wlMissingGeometry[geo] * 0x51ba3457u));
+                    uint region = wlKey(neighbour) ^ wlHash(covered.x) ^ wlHash(covered.y + 1u)
+                                ^ (wlMissingGeometry[geo] * 0x51ba3457u);
+                    geometry += wlHash(wlGeometryHash[geo] ^ region);
+#ifdef WL_DENSE_GROUP_RANGE
+                    direct += wlHash(wlDirectGeometry(geo, neighbour) ^ region);
+#endif
                 }
             }
         }
     }
+#ifdef WL_DENSE_GROUP_RANGE
+    wlTileSignature[slot] = uvec4(geometry, sources, direct);
+    wlChangedLevels[slot].y = wlIncidentChanges;
+#else
     wlTileSignature[slot] = uvec4(geometry, sources, 0u);
+#endif
 }

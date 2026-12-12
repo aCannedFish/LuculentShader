@@ -94,7 +94,7 @@ layout(std430, binding = 4) buffer WorldLightIndex {
     uint wlFaceList[1048576];
     uint wlGeometryHash[65536];
     uvec2 wlSourceHash[65536]; // shape/level, emitted colour
-    uvec4 wlTileSignature[65536]; // blockers, emitter shapes, colours, reserved
+    uvec4 wlTileSignature[65536]; // blockers, emitter shapes, colours, direct blockers
     uvec2 wlSourceBounds[262144]; // packed extrema per axis below
     uint wlSourceBoundsZ[262144];
     uvec4 wlSpriteProof[16384]; // first texel, exclusive end, coverage/content signature, last request

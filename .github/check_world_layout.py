@@ -107,6 +107,19 @@ def verify(root):
     cache=(rt/"world_cache.glsl").read_text(encoding="utf8")
     geometry=(rt/"world_geometry.glsl").read_text(encoding="utf8")
     properties=(root/"shaders.properties").read_text(encoding="utf8")
+    # The runtime-sized tail needs one two-word support mask per group link,
+    # in addition to the shadow bounds and colour history at the front.
+    ranges = (rt / "dense_group_range.glsl").read_text(encoding="utf8")
+    fields, prefix_words = layout(ranges, "WlDenseGroupRange")
+    link_count = int(re.search(r"const uint wlGroupLinkCount = (\d+)u;", index)[1])
+    source_count = int(re.search(r"const uint wlSourceCount = (\d+)u;", index)[1])
+    tile_count = int(re.search(r"const uint wlTileCount = (\d+)u;", index)[1])
+    assert fields["wlShadowBounds"][3] == tile_count
+    assert fields["wlChangedLevels"][3] == tile_count
+    assert fields["wlPreviousSource"][3] == source_count
+    assert fields["wlDenseGroupSupport"] == ("uvec2", prefix_words, 2, 0)
+    allocation = int(re.search(r"(?m)^bufferObject\.3=(\d+)$", properties)[1])
+    assert allocation == (prefix_words + 2 * link_count) * 4
     lava_storage = rt / "lava_light_storage.glsl"
     if lava_storage.is_file():
         lava = lava_storage.read_text(encoding="utf8")
