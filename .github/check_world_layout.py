@@ -115,6 +115,7 @@ def verify(root):
     source_count = int(re.search(r"const uint wlSourceCount = (\d+)u;", index)[1])
     tile_count = int(re.search(r"const uint wlTileCount = (\d+)u;", index)[1])
     assert fields["wlShadowBounds"][3] == tile_count
+    assert fields["wlPriorShadow"][3] == tile_count
     assert fields["wlChangedLevels"][3] == tile_count
     assert fields["wlPreviousSource"][3] == source_count
     receiver_count = int(re.search(r"const uint wlReceiverCount = (\d+)u;", index)[1])

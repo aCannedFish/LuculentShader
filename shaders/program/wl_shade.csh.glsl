@@ -6,6 +6,7 @@
 #define WL_DENSE_GROUP_RANGE
 #include "/lib/rt/dense_group_range.glsl"
 #include "/lib/rt/receiver_reach.glsl"
+#include "/lib/rt/changed_paths.glsl"
 #endif
 uniform sampler2D rtBlockAtlas;
 #include "/lib/rt/receiver_queue.glsl"
@@ -427,6 +428,9 @@ void wlEvaluateTile(uint tile, ivec3 receiver, uint rid, uint opaqueFaces, inout
         uint index = member - 1u;
         uvec4 source = wlSources[index];
         member = source.w;
+#ifdef WL_DENSE_GROUP_RANGE
+        if (wlPartialSolve && !wlChangedPath(wlPosition(source.x, receiver), receiver)) continue;
+#endif
         vec3 range;
         vec3 delta = wlToEmitter(index, source.x, receiver, range);
         float distance = length(delta);
@@ -522,6 +526,9 @@ uint wlRecolourVisible(ivec3 cell, uint emitterKey, uint hint, uvec2 transfer, i
     uint resolved;
     uvec4 light = wlResolveVisibilitySource(hint, emitterKey, resolved);
     if (resolved < wlSourceCount) {
+#ifdef WL_DENSE_GROUP_RANGE
+        wlVisibleLevels |= wlLevelBit(light.y);
+#endif
         vec3 extent;
         vec3 delta = wlToEmitter(resolved, light.x, cell, extent);
         float distance = length(delta);
@@ -570,11 +577,21 @@ void wlShadeReceiver(uint slot, ivec3 cell, uint group, uint bank) {
     wlHistory[slot] = uvec4(wlReceiverKeys[slot], signature.xy, uint(frameCounter));
     vec3 lobes[6];
     for (int face = 0; face < 6; ++face) lobes[face] = vec3(0.0);
-    if (frameCounter > 1 && old.x == wlReceiverKeys[slot] && all(equal(old.yz, signature.xy)) &&
+    bool consecutive = frameCounter > 1 && old.x == wlReceiverKeys[slot]
+        && old.z == signature.y && old.w + 1u == uint(frameCounter);
+    bool reuse = consecutive && old.y == signature.x;
 #ifdef WL_DENSE_GROUP_RANGE
-        dense == ((oldReach & wlReachValid) != 0u) &&
+    bool sameMode = dense == ((oldReach & wlReachValid) != 0u);
+    reuse = reuse && sameMode;
+    wlPartialSolve = false;
+    if (consecutive && dense && sameMode && !reuse && checkPaths) {
+        wlPartialSolve = wlPrepareChange(cell, oldReach, old.y - baseSignature);
+        // Rebuild all diffuse lobes from retained and retraced transfers together.
+        recolour = recolour || wlPartialSolve;
+        reuse = wlPartialSolve;
+    }
 #endif
-        old.w + 1u == uint(frameCounter)) {
+    if (reuse) {
 #ifdef WL_MEASURE_RECEIVER_STATS
         atomicAdd(wlCounts[11], 1u);
 #endif
@@ -604,7 +621,9 @@ void wlShadeReceiver(uint slot, ivec3 cell, uint group, uint bank) {
                 uvec2 updatedMask = uvec2(0u);
                 uint firstMember = 0u;
                 while (any(notEqual(mask, uvec2(0u)))) {
-                    uint key = wlKey(base + wlTakePlanarOffset(mask));
+                    ivec3 emitterCell = base + wlTakePlanarOffset(mask);
+                    if (wlPartialSolve && wlChangedPath(emitterCell, cell)) continue;
+                    uint key = wlKey(emitterCell);
                     uint resolved = wlRecolourVisible(cell, key, wlSourceCount, full, lobes);
                     if (resolved < wlSourceCount && wlAddPlaneMember(cell, resolved,
                         wlSources[resolved], updatedPlane, updatedMask, firstMember))
@@ -616,22 +635,28 @@ void wlShadeReceiver(uint slot, ivec3 cell, uint group, uint bank) {
             }
 #endif
             uint emitterKey = wlVisibilityKey(item, cell);
+#ifdef WL_DENSE_GROUP_RANGE
+            if (wlPartialSolve && wlChangedPath(wlVisibilityCell(item, cell), cell)) continue;
+#endif
             uint emitter = wlVisibilitySlot(item);
             uvec2 transfer = wlVisibilityValue(index, item.y);
             if (recolour) emitter = wlRecolourVisible(cell, emitterKey, emitter, transfer, lobes);
             wlAppendVisibility(rid, cell, emitterKey, emitter, transfer);
         }
-#ifdef WL_PLANAR_VISIBILITY
-        wlPublishPlanes(rid);
+#ifdef WL_DENSE_GROUP_RANGE
+        if (!wlPartialSolve) wlPublishPlanes(rid);
+        reuse = !wlPartialSolve;
 #endif
-        if (recolour) {
-            for (int face = 0; face < 6; ++face)
-                wlLobes[slot * 6u + uint(face)] = wlPack(lobes[face]);
+        if (reuse) {
+            if (recolour) {
+                for (int face = 0; face < 6; ++face)
+                    wlLobes[slot * 6u + uint(face)] = wlPack(lobes[face]);
 #ifdef WL_MEASURE_RECEIVER_STATS
-            atomicAdd(wlCounts[13], 1u);
+                atomicAdd(wlCounts[13], 1u);
 #endif
+            }
+            return;
         }
-        return;
     }
     uint opaqueFaces = wlReceiverOpaqueFaces(cell, slot, 1u - bank);
     if ((wlGroupFlags[group] & wlGroupCrowded) == 0u) {

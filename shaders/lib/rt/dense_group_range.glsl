@@ -9,6 +9,7 @@ layout(std430, binding = 3) restrict buffer WlDenseGroupRange {
     uvec2 wlPreviousSource[262144];
     uvec2 wlChangedLevels[65536]; // source tile, then incident receiver tile
     uint wlReceiverReach[1048576]; // six half-cell distances and the cache mode
+    uvec4 wlPriorShadow[65536]; // previous dynamic hash, occupancy and original tile key
     uvec2 wlDenseGroupSupport[];
 };
 

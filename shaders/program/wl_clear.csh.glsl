@@ -62,6 +62,8 @@ void main() {
     }
     if (i < wlTileCount) {
 #ifdef WL_DENSE_GROUP_RANGE
+        // The preceding capture indexed its geometry with this bank's keys.
+        wlPriorShadow[i] = uvec4(wlShadowBounds[i].xyz, wlLitKeys[bank * wlTileCount + i]);
         wlShadowBounds[i] = uvec4(0u);
         wlChangedLevels[i] = uvec2(0u);
 #endif
