@@ -3,6 +3,7 @@
 #include "/settings.glsl"
 #if GI_QUALITY > 0 && DEBUG_VIEW == 0
 #define RT_DEFER_TERRAIN_GI
+vec3 rtBounceDiffuse = vec3(0.0);
 #endif
 #if (ENABLE_COLOURED_LIGHTING == 1 || GI_QUALITY > 0) && DEBUG_VIEW == 0
 #define WL_RECORD_TERRAIN_LIGHT
@@ -209,8 +210,7 @@ void main() {
     wlDeferTerrain = wlDeferTerrainLocal(relativeCamera);
     bool recordSurface = wlDeferTerrain;
 #ifdef RT_DEFER_TERRAIN_GI
-    vec3 receiver = relativeCamera + fract(cameraPosition) + normalWorld * 0.025;
-    recordSurface = recordSurface || rtGiMayContribute(receiver, ivec3(floor(cameraPosition)));
+    recordSurface = true;
 #endif
 #endif
     wlPrepareTerrain(viewToAbsoluteWorld(vViewPos), normalWorld,
@@ -309,7 +309,11 @@ void main() {
         WlLateTerrain inputs = WlLateTerrain(vViewPos, normalWorld,
             normalize(mat3(gbufferModelViewInverse) * normalView), wlDeferredTangent,
             wlDeferredDiffuse, wlDeferredFloor, wlDeferredOcclusion);
-        wlPackTerrain(inputs, terrainLightPosition, terrainLightDetail);
+        uint payload = wlPackTerrainNormal(wlDeferredTangent);
+#ifdef RT_DEFER_TERRAIN_GI
+        if (!wlDeferTerrain) payload = rtPackBounce(rtBounceDiffuse);
+#endif
+        wlPackTerrain(inputs, payload, terrainLightPosition, terrainLightDetail);
         fullOut0.a += wlTerrainTagOffset;
         if (isOpaqueTerrainStage()) fullOut4.a += wlTerrainTagOffset;
     }

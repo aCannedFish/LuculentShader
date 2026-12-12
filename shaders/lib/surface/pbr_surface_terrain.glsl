@@ -183,6 +183,11 @@ vec3 computePbrLighting(LabPbrMaterial pbr, vec3 normal, vec2 lightmap, vec3 sha
 #endif
     vec3 diffuse = computeSurfaceLighting(effectiveDiffuse, normal, lightmap, shadow,
         occlusion * pbr.ao, position, surfaceDirectLightGain);
+#ifdef RT_DEFER_TERRAIN_GI
+    // Neither the navigation floor, self-emission nor specular light
+    // should be bounced again. This layer precedes camera fog and hands.
+    rtBounceDiffuse = max(diffuse - effectiveDiffuse * wlDeferredFloor, vec3(0.0));
+#endif
     vec3 environment = vec3(0.0);
     if (reflective) {
         vec3 direction = normalize(mat3(gbufferModelViewInverse) * normal);

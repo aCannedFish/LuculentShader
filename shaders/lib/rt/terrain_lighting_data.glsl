@@ -29,6 +29,22 @@ uint wlTerrainQuantize(float value) {
     return uint(round(clamp(value, 0.0, 1.0) * 4095.0));
 }
 
+// Nearby terrain already evaluated its anisotropic highlights. Reuse its
+// otherwise unused tangent bits for unfogged, diffuse-only reflected light.
+// A square-root curve preserves low illumination in caves. Deferred local
+// lights still need their tangent and are never sampled as bounce donors.
+uint rtPackBounce(vec3 diffuse) {
+    vec3 scale = vec3(127.0, 127.0, 63.0);
+    uvec3 q = uvec3(round(sqrt(clamp(diffuse * 0.25, 0.0, 1.0)) * scale));
+    return q.x | (q.y << 7u) | (q.z << 14u);
+}
+
+vec3 rtReadBounce(vec4 detail) {
+    uint word = (uint(detail.x) >> 16u) | ((uint(detail.y) & 4095u) << 8u);
+    vec3 rgb = vec3(word & 127u, (word >> 7u) & 127u, word >> 14u) / vec3(127.0, 127.0, 63.0);
+    return 4.0 * rgb * rgb;
+}
+
 struct WlLateTerrain {
     vec3 position;
     vec3 geometric;
@@ -39,10 +55,9 @@ struct WlLateTerrain {
     float localAo;
 };
 
-void wlPackTerrain(WlLateTerrain p, out vec4 position, out vec4 detail) {
+void wlPackTerrain(WlLateTerrain p, uint tangent, out vec4 position, out vec4 detail) {
     uint plane = wlPackTerrainNormal(p.geometric);
     uint normal = wlPackTerrainNormal(p.normal);
-    uint tangent = wlPackTerrainNormal(p.tangent);
     uint r = wlTerrainQuantize(p.diffuse.r);
     uint g = wlTerrainQuantize(p.diffuse.g);
     uint b = wlTerrainQuantize(p.diffuse.b);
