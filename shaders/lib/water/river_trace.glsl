@@ -281,7 +281,8 @@ vec3 riverTraceScene(sampler2D scene, vec3 origin, vec3 ray, float exposure, boo
         vec3 point = localOrigin + worldRay * travelled;
         vec3 radiance;
         ivec2 pixel;
-        if (!hit.glass && riverVisibleHit(origin + ray * travelled, mat3(gbufferModelView) * hit.normal, pixel)) {
+        bool player = (rtTriangles[hit.triangle].flags & rtPlayerBit) != 0u;
+        if (!hit.glass && !player && riverVisibleHit(origin + ray * travelled, mat3(gbufferModelView) * hit.normal, pixel)) {
 #ifdef WATER_REFLECTION_PASS
             radiance = riverFilteredReceiver(scene,origin + ray * travelled,origin,ray,pixel);
 #else

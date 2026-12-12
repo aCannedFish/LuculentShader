@@ -1,5 +1,6 @@
 #define WL_RAW_RASTER_READ
 #define RT_WATER_MATCH_LIGHTING
+#define RT_WATER_EXIT_REFRACTION
 #define SIMPLE_VARYING in
 /* RENDERTARGETS: 7 */
 layout(location=0) out vec4 fullOut0;

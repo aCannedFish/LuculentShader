@@ -61,10 +61,15 @@ vec3 rtOutgoing(RtHit hit, vec3 position, vec3 sunVisibility) {
     vec3 block = vec3(0.0);
 #if ENABLE_COLOURED_LIGHTING == 1 || GI_QUALITY > 0
     block = wlSurface(position + floor(cameraPosition), hit.normal);
+    block += rtHandLighting(position, hit.normal);
 #endif
     vec3 sky = pow(max(skyColor, vec3(0.0)), vec3(2.2)) * hit.light.y * hit.light.y * 0.28;
     float emission = hit.light.z * rtMaterialEmission(hit, 1.0);
-    return hit.albedo * (sky + block + sunVisibility + emission * 1.8);
+    vec3 light = sky + block + sunVisibility + emission * 1.8;
+    if ((rtTriangles[hit.triangle].flags & rtPlayerBit) != 0u) {
+        light += max(0.0, MIN_AMBIENT_LIGHT - luma(light));
+    }
+    return hit.albedo * light;
 }
 #ifdef RT_WATER_MATCH_LIGHTING
 #include "/lib/lighting/lighting_transport.glsl"
@@ -82,6 +87,7 @@ vec3 rtWaterMirrorOutgoing(RtHit hit, vec3 position, sampler2D depths) {
 #if ENABLE_COLOURED_LIGHTING == 1
     vec3 local = wlSurface(position + floor(cameraPosition), hit.normal) * COLOURED_LIGHT_INTENSITY;
     ambient += local * directGain - blockLightRadiance(lightmap);
+    ambient += rtHandLighting(position, hit.normal);
 #endif
     vec3 direct = vec3(0.0);
 #if SIMPLE_DIMENSION == 0

@@ -10,12 +10,14 @@ const uint rtLinkLimit = 393216u;
 const uint rtBinOverflowBit = 1u;
 const uint rtBinLinkShift = 9u;
 const uint rtTriangleLavaBit = 1u << 5u;
+const uint rtPlayerBit = 1u << 6u;
+const uint rtHeldItemBit = 1u << 7u;
 const float rtCellInteriorMargin = 0.006;
 
 #include "/lib/material/glass.glsl"
 
-// The upper byte retains the native glass family and dye independently of
-// the atlas. Actor, fluid and compact-face bookkeeping stays in the low bits.
+// Bits 8..15 retain the native glass family and dye. The upper 16 bits
+// index the local skin cache. Actor and fluid classes use the low byte.
 int rtGlassMaterial(uint flags) {
     return int((flags >> 8u) & 255u);
 }

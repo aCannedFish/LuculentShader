@@ -117,6 +117,7 @@ vec4 traceBslScreenOnly(sampler2D scene, sampler2D depths, vec3 origin, vec3 nor
 
 #ifndef RT_STREAM_FORWARD
 #include "/lib/rt/radiance.glsl"
+#include "/lib/rt/player_reflection.glsl"
 
 // Resolve any missing screen coverage against the submitted world geometry.
 // The caller applies air scattering from the reflected surface to the water.
@@ -127,11 +128,14 @@ vec4 traceGlossyWorld(sampler2D scene, sampler2D depths, vec3 origin, vec3 norma
 #if RT_VIEW != 2
     screen = traceBslScreenOnly(scene, depths, origin, normal, projectRay, receiver);
 #endif
-    if (screen.a > 0.995) return screen;
     vec3 ray = normalize(mat3(gbufferModelViewInverse) * reflect(normalize(origin), normalize(normal)));
     vec3 start = (gbufferModelViewInverse * vec4(origin, 1.0)).xyz + fract(cameraPosition) + ray * 0.02;
+    float limit = 72.0;
+    bool full = screen.a > 0.995;
+    if (full && !rtPlayerSegment(start, ray, length(receiver - origin), limit)) return screen;
     RtHit hit;
-    int state = rtFirstHit(start, ray, 72.0, hit);
+    int state = rtFirstHit(start, ray, limit, hit);
+    if (full && (state != RT_HIT || !rtReflectedPlayer(hit))) return screen;
     if (state == RT_INCOMPLETE) {
         // Capacity loss cannot certify an open sky ray. Retain local measured
         // pre-hand radiance as a low-detail fallback for the missing coverage.
@@ -146,6 +150,10 @@ vec4 traceGlossyWorld(sampler2D scene, sampler2D depths, vec3 origin, vec3 norma
     vec3 pos;
     vec3 colour = rtMirrorLighting(start, ray, hit, shadowtex0, pos);
     vec3 worldReceiver = (gbufferModelView * vec4(pos - fract(cameraPosition), 1.0)).xyz;
+    if (rtReflectedPlayer(hit)) {
+        receiver = worldReceiver;
+        return vec4(colour, 1.0);
+    }
     receiver = mix(worldReceiver, receiver, screen.a);
     return vec4(mix(colour, screen.rgb, screen.a), 1.0);
 }

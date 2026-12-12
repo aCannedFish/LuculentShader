@@ -6,6 +6,9 @@ layout(location=0) out vec4 fullOut0;
 #include "/lib/core/space_forward.glsl"
 #include "/lib/water/surface_access.glsl"
 #include "/lib/water/river_medium.glsl"
+#define WL_RAW_RASTER_READ
+#include "/lib/rt/player_reflection.glsl"
+#include "/lib/rt/radiance.glsl"
 uniform sampler2D colortex6;
 uniform sampler2D colortex9;
 uniform sampler2D depthtex2;
@@ -65,6 +68,21 @@ void main() {
     vec3 reflected = normalize(reflect(normalize(origin), normal));
     float path;
     vec4 hit = bslWaterScreenRay(origin, reflected, path);
+    // The first-person depth layer omits the body. Check only rays that
+    // intersect the current model bounds before the BSL receiver. Each side
+    // of the waterline uses its own reflected hemisphere and medium.
+    vec3 ray = normalize(mat3(gbufferModelViewInverse) * reflected);
+    vec3 start = viewToWorld(origin) + fract(cameraPosition) + ray * 0.006;
+    float end;
+    if (rtPlayerSegment(start, ray, hit.a > 0.0 ? path : 32.0, end)) {
+        RtHit player;
+        if (rtFirstHit(start, ray, end, player) == RT_HIT && rtReflectedPlayer(player)) {
+            vec3 point = start + ray * player.distance;
+            path = player.distance + 0.006;
+            vec3 light = rtOutgoing(player, point, rtSunlight(player, point, shadowtex0));
+            hit = vec4(light, 1.0);
+        }
+    }
     if (submerged) {
         vec3 medium = riverVolume(vec3(0.0), vRiverScatter, 512.0);
         if (hit.a > 0.0) hit.rgb = riverVolume(hit.rgb, vRiverScatter, path);

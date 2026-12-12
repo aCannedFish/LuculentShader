@@ -1,11 +1,16 @@
 #ifndef LUCULENT_RT_LIGHTS
 #define LUCULENT_RT_LIGHTS
-// A four-block tile retains the strongest emitters. Ranking and ties depend
-// only on emission, distance and source coordinates, never GPU draw order.
+// The first two vectors enclose the actual shadow-draw player mesh. The
+// remaining storage retains the old alignment of the shared voxel volume.
 const ivec3 rtTileCount = ivec3(16, 8, 16);
 layout(std430, binding = 2) buffer RtLights {
-    ivec4 rtTileEmitters[2048];
-    ivec4 rtTileCandidates[2048];
+    ivec4 rtPlayerLow;
+    ivec4 rtPlayerHigh;
+    // Two 20-cube hand visibility fields reuse the old candidate arena.
+    uvec2 rtHandPaths[8000];
+    uvec4 rtHeldOrigins[2];
+    uint rtPlayerTextureCount;
+    uint rtHandPadding[367];
     uint rtNativeCells[131072];
     uint rtNativePeak;
     uint rtMaterialPeak;
@@ -18,6 +23,9 @@ layout(std430, binding = 2) buffer RtLights {
     // Quantized bounds relative to a world probe, plus its sampling weight.
     ivec4 rtActorLow[2048];
     ivec4 rtActorHigh[2048];
+    // An 8x8 UV-aligned texture footprint per local player triangle.
+    // One-based slots allow armour overflow to keep the regular actor path.
+    uint rtPlayerTexel[32768];
 };
 
 int rtTileIndex(ivec3 tile) {

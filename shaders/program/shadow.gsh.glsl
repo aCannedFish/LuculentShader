@@ -14,6 +14,8 @@ in vec2 gCasterLight[];
 in float gCaster[];
 in vec3 gNativePosition[];
 flat in int gViewOccluder[];
+flat in int gCurrentPlayer[];
+flat in int gPlayerItem[];
 flat in ivec3 gWindowMediumOwner[];
 
 out vec2 vTexCoord;

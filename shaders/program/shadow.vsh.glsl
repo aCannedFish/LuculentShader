@@ -145,9 +145,23 @@ SIMPLE_VARYING float vCaster;
 SIMPLE_VARYING vec3 gNativePosition;
 
 flat out int gViewOccluder;
+flat out int gCurrentPlayer;
+flat out int gPlayerItem;
+#ifdef IS_IRIS
+uniform int entityId;
+uniform int currentRenderedItemId;
+uniform int heldItemId;
+uniform int heldItemId2;
+#endif
 flat out ivec3 gWindowMediumOwner;
 
 void main() {
+    gCurrentPlayer = int(isActorStage() && entityId == 105);
+    gPlayerItem = 0;
+#ifdef IS_IRIS
+    gPlayerItem = int(currentRenderedItemId > 0 &&
+        (currentRenderedItemId == heldItemId || currentRenderedItemId == heldItemId2));
+#endif
     int nativeMaterial = int(round(mc_Entity.x));
     gSimpleLava = uint(isTerrainStage() && rtSimpleLavaBlock(nativeMaterial));
     gViewOccluder = int(isOpaqueTerrainStage() && !isCutoutTerrainStage());

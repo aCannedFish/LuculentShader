@@ -1,6 +1,7 @@
 #ifndef LUCULENT_RT_TRACE
 #define LUCULENT_RT_TRACE
 #include "/lib/rt/scene.glsl"
+#include "/lib/rt/lights.glsl"
 uniform sampler2D rtBlockAtlas;
 
 // Uniform budgets keep large bounded terrain loops compact in the native driver.
@@ -28,6 +29,16 @@ float rtWaterRejectedAlphaDistance;
 #endif
 bool rtIntersect(uint id, vec3 origin, vec3 ray, float low, bool lightRay, inout RtHit hit) {
     RtTriangle tri = rtTriangles[id];
+#ifdef RT_WATER_EXIT_REFRACTION
+    // Only the water-to-air transmission pass excludes local held items.
+    // The player, shadows and the separate reflection pass stay intact.
+    if (!lightRay && (tri.flags & rtHeldItemBit) != 0u) return false;
+#endif
+#ifdef RT_HAND_VISIBILITY
+    // The held item is inside the player's draw. Only its own light
+    // rays skip this mesh. Other sources still cast the player's shadow.
+    if ((tri.flags & rtPlayerBit) != 0u) return false;
+#endif
 #ifdef RT_GI_SCALAR_ONLY
     const int glassId = 0;
 #else
@@ -49,6 +60,18 @@ bool rtIntersect(uint id, vec3 origin, vec3 ray, float low, bool lightRay, inout
     if (glassId != 0) {
         hit.atlasUv = vec2(0.0);
         colour = vec4(1.0); // Specular surface light is neutral; Beer carries the dye.
+    } else if (!lightRay && (tri.flags >> 16u) != 0u) {
+        vec2 a = unpackUnorm2x16(tri.uvA);
+        vec2 b = unpackUnorm2x16(tri.uvB);
+        vec2 c = unpackUnorm2x16(tri.uvC);
+        vec2 lower = min(a, min(b, c));
+        vec2 extent = max(a, max(b, c)) - lower;
+        vec2 uv = a + (b - a) * u + (c - a) * v;
+        vec2 tile = (uv - lower) / max(extent, vec2(1e-6));
+        ivec2 texel = clamp(ivec2(tile * 8.0), ivec2(0), ivec2(7));
+        uint base = ((tri.flags >> 16u) - 1u) * 64u;
+        colour = unpackUnorm4x8(rtPlayerTexel[base + uint(texel.x + 8 * texel.y)]);
+        if (colour.a < 0.1) return false;
     } else if ((tri.flags & 1u) != 0u) {
         ivec2 bit = clamp(ivec2(vec2(u, v) * 4.0), ivec2(0), ivec2(3));
         if ((tri.actorAlpha & (1u << uint(bit.x + 4 * bit.y))) == 0u) return false;
@@ -130,17 +153,28 @@ int rtSceneHit(vec3 origin, vec3 ray, float limit, bool lightRay, out RtHit hit)
         }
         int bin = rtBinIndex(cell);
         uint state = rtBinState[bin];
+        int budget = rtBinLimit;
+#ifdef RT_HAND_VISIBILITY
+        bool nearPlayer = true;
+#else
+        bool nearPlayer = !lightRay;
+#endif
+        // Armour and both held items can fill one two-block bin. Extend
+        // only local optical / hand rays, keeping GI and shadow budgets.
+        if (nearPlayer && all(lessThanEqual(abs(cell - rtGrid / 2), ivec3(1)))) {
+            budget *= 3;
+        }
         if ((state & rtBinOverflowBit) != 0u) return RT_INCOMPLETE;
 #if GI_QUALITY > 0
         // The old result is incomplete whenever more links remain than
         // its traversal budget allows, even if the prefix contains a hit.
-        if ((state >> rtBinLinkShift) > uint(max(rtBinLimit, 0))) return RT_INCOMPLETE;
+        if ((state >> rtBinLinkShift) > uint(max(budget, 0))) return RT_INCOMPLETE;
 #endif
         float crossing = min(next.x, min(next.y, next.z));
         hit.distance = min(crossing + 0.0001, limit);
         uint link = rtHeads[bin];
         bool found = false;
-        for (int n = 0; link != 0u && n < rtBinLimit; ++n) {
+        for (int n = 0; link != 0u && n < budget; ++n) {
             uvec2 node = rtLinks[link - 1u];
             if (rtIntersect(node.y, origin, ray, low, lightRay, hit)) found = true;
             link = node.x;

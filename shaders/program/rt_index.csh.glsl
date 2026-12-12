@@ -70,7 +70,8 @@ void main() {
         ^ rtMixBits(rtPositionHash(ivec3(round(tri.ac * 32.0)))) ^ tri.uvA ^ tri.lighting;
     // Probe links follow the same two-sided native alpha and glass tests as
     // secondary rays. A material or animated cutout can change at fixed vertices.
-    signature ^= rtMixBits(tri.uvB) ^ rtMixBits(tri.uvC + 1u) ^ rtMixBits(tri.flags);
+    // The upper bits point into transient per-draw skin storage.
+    signature ^= rtMixBits(tri.uvB) ^ rtMixBits(tri.uvC + 1u) ^ rtMixBits(tri.flags & 65535u);
     if ((tri.flags & 1u) != 0u) signature ^= rtMixBits(tri.actorAlpha);
     if ((tri.flags & 2u) != 0u) signature ^= rtMixBits(tri.tint);
     atomicAdd(rtSceneHash[rtRingTile(tile)], rtMixBits(signature));
@@ -80,6 +81,15 @@ void main() {
     // bins. Axis ties are tested on both ends of the ray's crossing interval.
     vec3 lo = min(tri.a, min(b, c));
     vec3 hi = max(tri.a, max(b, c));
+    // Include limbs, equipment and animation before any optical pass.
+    // Quantize outwards so a grazing ray cannot miss a thin sleeve.
+    if ((tri.flags & rtPlayerBit) != 0u) {
+        for (int axis = 0; axis < 3; ++axis) {
+            atomicMin(rtPlayerLow[axis], int(floor(256.0 * lo[axis])));
+            atomicMax(rtPlayerHigh[axis], int(ceil(256.0 * hi[axis])));
+        }
+        atomicAdd(rtPlayerLow.w, 1);
+    }
 #if GI_QUALITY > 0
     if ((tri.flags & 1u) != 0u) rtMarkActorProbes(lo, hi, cameraBlock, rtMixBits(signature ^ tri.tint));
     // Include the small barycentric tolerance used by the triangle test.

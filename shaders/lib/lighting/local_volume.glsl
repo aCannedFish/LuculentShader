@@ -19,14 +19,18 @@ float lpvSourceEnergy(float distance, float emission) {
         / (1.0 + (BLOCK_LIGHT_FALLOFF / 6.0) * (distance + 2.0) * (distance + 2.0));
 }
 
+#include "/lib/rt/held_light.glsl"
+
 vec3 lpvBlockLight(vec3 viewPosition, vec3 normalView, vec3 nativeRadiance) {
+    vec3 point = (gbufferModelViewInverse * vec4(viewPosition, 1.0)).xyz + fract(cameraPosition);
+    vec3 normal = normalize(mat3(gbufferModelViewInverse) * normalView);
+    vec3 held = rtHandLighting(point, normal);
 #if defined(WL_TERRAIN_RECEIVER) && ENABLE_COLOURED_LIGHTING == 1
     vec3 captured = wlTerrainIrradiance * surfaceDirectLightGain;
-    return mix(nativeRadiance, captured, COLOURED_LIGHT_INTENSITY);
+    return mix(nativeRadiance, captured, COLOURED_LIGHT_INTENSITY) + held;
 #else
-    vec3 normal = normalize(mat3(gbufferModelViewInverse) * normalView);
     vec3 world = (gbufferModelViewInverse * vec4(viewPosition, 1.0)).xyz + cameraPosition;
-    return mix(nativeRadiance, wlSurface(world, normal), COLOURED_LIGHT_INTENSITY);
+    return mix(nativeRadiance, wlSurface(world, normal), COLOURED_LIGHT_INTENSITY) + held;
 #endif
 }
 #endif

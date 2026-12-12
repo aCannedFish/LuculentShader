@@ -1,4 +1,25 @@
 uniform sampler2D specular;
+uniform sampler2D rtPlayerItemAtlas;
+#include "/lib/rt/lights.glsl"
+
+// A skin or equipment texture is only bound during its native draw. Preserve
+// the colours for optical hits, without reserving a texture slot per entity.
+uint rtStorePlayerTexture(vec4 tint) {
+    uint slot = atomicAdd(rtPlayerTextureCount, 1u);
+    if (slot >= 512u) return 0u;
+    // UV axes agree across the two triangles of a skin face. Using a
+    // barycentric grid here would shear the pixel art along its diagonal.
+    vec2 lower = min(gTexCoord[0], min(gTexCoord[1], gTexCoord[2]));
+    vec2 upper = max(gTexCoord[0], max(gTexCoord[1], gTexCoord[2]));
+    for (int y = 0; y < 8; ++y) {
+        for (int x = 0; x < 8; ++x) {
+            vec2 uv = mix(lower, upper, (vec2(x, y) + 0.5) * 0.125);
+            vec4 value = tint * textureLod(gtexture, uv, 0.0);
+            rtPlayerTexel[64u * slot + uint(x + 8 * y)] = packUnorm4x8(value);
+        }
+    }
+    return slot + 1u;
+}
 
 // Retain the active resource pack's LabPBR emission at the triangle centre.
 // The existing emission level continues to drive the world-light propagation.
@@ -55,6 +76,7 @@ void rtCaptureTriangle() {
     tri.flags = (uint(fluid) << 2u) | uint(actor)
               | (uint(dielectric || abs(gCaster[0] - 2.0) < 0.1) << 1u);
     if (gSimpleLava[0] != 0u) tri.flags |= rtTriangleLavaBit;
+    if (actor && gCurrentPlayer[0] != 0) tri.flags |= rtPlayerBit;
     if (dielectric) {
         tri.flags |= uint(glassId) << 8u;
         tint = vec4(glassTransmittance(glassId), 1.0);
@@ -85,6 +107,18 @@ void rtCaptureTriangle() {
     if (id >= rtTriangleLimit) {
         atomicOr(rtOverflow, 2u);
         return;
+    }
+    if ((tri.flags & rtPlayerBit) != 0u) {
+        // Unmapped vanilla items and block items use separate live atlases.
+        // The shadow pass already knows this draw belongs to the player.
+        ivec2 drawSize = textureSize(gtexture, 0);
+        bool atlasItem = all(equal(drawSize, textureSize(rtPlayerItemAtlas, 0)))
+                      || all(equal(drawSize, textureSize(rtBlockAtlas, 0)));
+        if (gPlayerItem[0] != 0 || atlasItem) {
+            tri.flags |= rtHeldItemBit;
+        }
+        vec4 vertex = (gColor[0] + gColor[1] + gColor[2]) / 3.0;
+        tri.flags |= rtStorePlayerTexture(vertex) << 16u;
     }
     rtTriangles[id] = tri;
 #if SIMPLE_DIMENSION == 0 && (ENABLE_COLOURED_LIGHTING == 1 || GI_QUALITY > 0)

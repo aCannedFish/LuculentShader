@@ -39,6 +39,9 @@ void main() {
         rtMaterialPeak = 0u;
         rtLitVertices = 0u;
         rtActiveTileCount = 0u;
+        rtPlayerTextureCount = 0u;
+        rtPlayerLow = ivec4(2147483647, 2147483647, 2147483647, 0);
+        rtPlayerHigh = ivec4(-2147483647, -2147483647, -2147483647, 0);
         rtFrame = uint(frameCounter) + 1u;
     }
 }
