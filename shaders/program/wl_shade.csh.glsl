@@ -5,6 +5,7 @@
 #if SIMPLE_DIMENSION == -1 && ENABLE_COLOURED_LIGHTING == 1 && DEBUG_VIEW == 0
 #define WL_DENSE_GROUP_RANGE
 #include "/lib/rt/dense_group_range.glsl"
+#include "/lib/rt/receiver_reach.glsl"
 #endif
 uniform sampler2D rtBlockAtlas;
 #include "/lib/rt/receiver_queue.glsl"
@@ -444,6 +445,9 @@ void wlEvaluateTile(uint tile, ivec3 receiver, uint rid, uint opaqueFaces, inout
         vec3 radius = vec3(0.0);
         radius[a] = 0.27 * range[a];
         radius[b] = 0.27 * range[b];
+#ifdef WL_DENSE_GROUP_RANGE
+        bool needsPath = false;
+#endif
         if (opaqueFaces != 0u && wlOpaqueFaceBlocksBundle(opaqueFaces, delta, radius, axis, a, b))
             continue;
         if (taps > 1 && wlEmptyBeam(receiver, 0.5 + delta - radius, 0.5 + delta + radius)) {
@@ -462,6 +466,11 @@ void wlEvaluateTile(uint tile, ivec3 receiver, uint rid, uint opaqueFaces, inout
                 vec3 direction = aim / max(d, 0.0001);
                 if (!wlSameBlocker(blocker, receiver, direction, d, source.x)) {
                     tr += wlTransmission(receiver, direction, d, source.x, blocker);
+#ifdef WL_DENSE_GROUP_RANGE
+                    // Only a compact face proves a fixed blocker. Keep all
+                    // triangle, glass and uncertain paths, even at zero RGB.
+                    needsPath = needsPath || blocker.y == 0u;
+#endif
 #if SIMPLE_DIMENSION == -1 && ENABLE_COLOURED_LIGHTING == 1
                     if (shareTileBlocker && blocker.y != 0u) {
                         // Only an actual traversal may start or extend reuse.
@@ -476,6 +485,12 @@ void wlEvaluateTile(uint tile, ivec3 receiver, uint rid, uint opaqueFaces, inout
             }
             tr /= float(taps);
         }
+#ifdef WL_DENSE_GROUP_RANGE
+        if (needsPath || any(greaterThan(tr, vec3(0.0)))) {
+            wlReachNegative = max(wlReachNegative, radius - delta);
+            wlReachPositive = max(wlReachPositive, radius + delta);
+        }
+#endif
         if (max(tr.x, max(tr.y, tr.z)) <= 0.0)
             continue;
         uvec2 packedTransfer = wlPack(tr);
@@ -540,6 +555,14 @@ void wlShadeReceiver(uint slot, ivec3 cell, uint group, uint bank) {
     // A colour change on an entirely invisible level then has no effect.
     bool recolour = (wlPreviousColour[slot] & wlChangedLevels[group].y) != 0u;
     wlVisibleLevels = 0u;
+    bool dense = wlCounts[0] >= wlDenseGroupMinimumSources;
+    bool checkPaths = (wlGroupFlags[group] & wlCheckDynamicPaths) != 0u;
+    uint oldReach = wlReceiverReach[slot];
+    uint baseSignature = signature.x;
+    if (checkPaths && (oldReach & wlReachValid) != 0u)
+        signature.x += wlPathSignature(cell, oldReach);
+    wlReachNegative = vec3(0.0);
+    wlReachPositive = vec3(0.0);
 #else
     bool recolour = wlPreviousColour[slot] != signature.z;
     wlPreviousColour[slot] = signature.z;
@@ -548,6 +571,9 @@ void wlShadeReceiver(uint slot, ivec3 cell, uint group, uint bank) {
     vec3 lobes[6];
     for (int face = 0; face < 6; ++face) lobes[face] = vec3(0.0);
     if (frameCounter > 1 && old.x == wlReceiverKeys[slot] && all(equal(old.yz, signature.xy)) &&
+#ifdef WL_DENSE_GROUP_RANGE
+        dense == ((oldReach & wlReachValid) != 0u) &&
+#endif
         old.w + 1u == uint(frameCounter)) {
 #ifdef WL_MEASURE_RECEIVER_STATS
         atomicAdd(wlCounts[11], 1u);
@@ -640,6 +666,10 @@ void wlShadeReceiver(uint slot, ivec3 cell, uint group, uint bank) {
 #ifdef WL_PLANAR_VISIBILITY
     wlPublishPlanes(rid);
     wlPreviousColour[slot] = wlVisibleLevels;
+    uint reach = dense ? wlPackReach() : 0u;
+    wlReceiverReach[slot] = reach;
+    if (checkPaths)
+        wlHistory[slot].y = baseSignature + wlPathSignature(cell, reach);
 #endif
     for (int k = 0; k < 6; ++k)
         wlLobes[slot * 6u + uint(k)] = wlPack(lobes[k]);

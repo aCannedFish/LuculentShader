@@ -13,15 +13,19 @@ ivec3 wlRayFirst;
 ivec3 wlRayLast;
 uint wlIncidentChanges;
 
-// Skip only the dynamic part of a tile when one separating axis proves
-// that no segment from any receiver centre to any source can reach it.
-uint wlDirectGeometry(uint slot, ivec3 tile) {
+// Dense receivers add their own dynamic dependencies after the static
+// signature is known. A separating axis still rejects the entire tile.
+uint wlDirectGeometry(uint slot, ivec3 tile, inout bool checkPaths) {
     uint full = wlGeometryHash[slot];
     uvec3 dynamicData = wlShadowBounds[slot].xyz;
     if (dynamicData.x == 0u) return full;
     uvec3 mask = wlHalfCellMask(wlRayFirst - tile * 16, wlRayLast - tile * 16);
     uvec3 occupied = uvec3(dynamicData.y & 0xffffu, dynamicData.z, dynamicData.y >> 16u);
     bool outside = any(equal(mask & occupied, uvec3(0u)));
+    if (!outside && wlCounts[0] >= wlDenseGroupMinimumSources) {
+        checkPaths = true;
+        return full - dynamicData.x;
+    }
     return outside ? full - dynamicData.x : full;
 }
 #endif
@@ -65,6 +69,7 @@ void main() {
     wlRayLast = tile * 16 + 15;
     wlIncidentChanges = 0u;
     uint direct = 0u;
+    bool checkPaths = false;
 #endif
     uvec2 sources = uvec2(0u);
     if ((wlGroupFlags[slot] & wlGroupCrowded) == 0u) {
@@ -94,7 +99,7 @@ void main() {
                                 ^ (wlMissingGeometry[geo] * 0x51ba3457u);
                     geometry += wlHash(wlGeometryHash[geo] ^ region);
 #ifdef WL_DENSE_GROUP_RANGE
-                    direct += wlHash(wlDirectGeometry(geo, neighbour) ^ region);
+                    direct += wlHash(wlDirectGeometry(geo, neighbour, checkPaths) ^ region);
 #endif
                 }
             }
@@ -102,6 +107,7 @@ void main() {
     }
 #ifdef WL_DENSE_GROUP_RANGE
     wlTileSignature[slot] = uvec4(geometry, sources, direct);
+    if (checkPaths) wlGroupFlags[slot] |= wlCheckDynamicPaths;
     wlChangedLevels[slot].y = wlIncidentChanges;
 #else
     wlTileSignature[slot] = uvec4(geometry, sources, 0u);

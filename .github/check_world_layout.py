@@ -117,6 +117,8 @@ def verify(root):
     assert fields["wlShadowBounds"][3] == tile_count
     assert fields["wlChangedLevels"][3] == tile_count
     assert fields["wlPreviousSource"][3] == source_count
+    receiver_count = int(re.search(r"const uint wlReceiverCount = (\d+)u;", index)[1])
+    assert fields["wlReceiverReach"][3] == receiver_count
     assert fields["wlDenseGroupSupport"] == ("uvec2", prefix_words, 2, 0)
     allocation = int(re.search(r"(?m)^bufferObject\.3=(\d+)$", properties)[1])
     assert allocation == (prefix_words + 2 * link_count) * 4
