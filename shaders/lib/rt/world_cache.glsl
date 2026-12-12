@@ -58,6 +58,11 @@ const uint wlInlineVisibility = 0x80000000u;
 const uint wlVisibilityNextMask = 0x80ffffffu;
 const uint wlVisibilitySlotValid = 0x10000000u;
 
+#if SIMPLE_DIMENSION == -1 && ENABLE_COLOURED_LIGHTING == 1 && DEBUG_VIEW == 0
+#define WL_PLANAR_VISIBILITY
+#include "/lib/rt/planar_visibility.glsl"
+#endif
+
 uvec2 wlLoadVisibilityNode(uint link, out uint index) {
     if ((link & wlInlineVisibility) != 0u) {
         index = 0u;

@@ -275,6 +275,18 @@ bool wlEmptyBeam(ivec3 cell, vec3 firstPoint, vec3 lastPoint) {
     return true;
 }
 
+// Publish a link only after the entire payload fits in the current bank.
+bool wlReserveVisibility(uint rid, uint size, out uint writeIndex) {
+    uint offset = atomicAdd(wlCounts[9], size);
+    if (offset > wlContributionLimit - size) {
+        wlHistory[rid % wlReceiverCount].w |= 0x80000000u;
+        atomicOr(wlCounts[7], 64u);
+        return false;
+    }
+    writeIndex = (uint(frameCounter) & 1u) * wlContributionLimit + offset;
+    return true;
+}
+
 // Store an optional source-table hint alongside the original native identity.
 void wlAppendVisibility(uint rid, ivec3 receiver, uint emitter, uint sourceSlot, uvec2 transfer) {
     ivec3 delta = wlPosition(emitter, receiver) - receiver;
@@ -287,14 +299,8 @@ void wlAppendVisibility(uint rid, ivec3 receiver, uint emitter, uint sourceSlot,
         wlFirstContribution[rid] = wlInlineVisibility | bits;
         return;
     }
-    uint size = scalar ? 1u : 2u;
-    uint n = atomicAdd(wlCounts[9], size);
-    if (n > wlContributionLimit - size) {
-        wlHistory[rid % wlReceiverCount].w |= 0x80000000u;
-        atomicOr(wlCounts[7], 64u);
-        return;
-    }
-    uint writeIndex = (uint(frameCounter) & 1u) * wlContributionLimit + n;
+    uint writeIndex;
+    if (!wlReserveVisibility(rid, scalar ? 1u : 2u, writeIndex)) return;
     if (!scalar) {
         bits |= 1u << 17u;
         wlVisibilityNodes[writeIndex + 1u] = transfer;
@@ -306,6 +312,44 @@ void wlAppendVisibility(uint rid, ivec3 receiver, uint emitter, uint sourceSlot,
     wlVisibilityNodes[writeIndex] = uvec2(previous, bits);
     wlFirstContribution[rid] = writeIndex + 1u;
 }
+
+#ifdef WL_PLANAR_VISIBILITY
+// Header and mask share the same arena as ordinary tinted nodes. A copied
+// header keeps its relative coordinates but gets a fresh next link.
+void wlAppendPlane(uint rid, uvec2 header, uvec2 mask) {
+    uint writeIndex;
+    if (!wlReserveVisibility(rid, 2u, writeIndex)) return;
+    header.x = (header.x & ~wlVisibilityNextMask) | wlFirstContribution[rid];
+    wlVisibilityNodes[writeIndex] = header;
+    wlVisibilityNodes[writeIndex + 1u] = mask;
+    wlFirstContribution[rid] = writeIndex + 1u;
+}
+
+// The first eligible lamp fixes the colour and height. Never mix different
+// emitters into a bit, even when only part of a cached group changes colour.
+bool wlAddPlaneMember(ivec3 cell, uint index, uvec4 source, inout uvec2 plane,
+                      inout uvec2 mask, inout uint firstMember) {
+    ivec3 emitter = wlPosition(source.x, cell);
+    uvec2 header = wlPlanarHeader(emitter, cell, source.z);
+    if (plane.x == 0u) {
+        plane = header;
+        firstMember = index;
+    }
+    if (any(notEqual(plane, header))) return false;
+    int position = (emitter.x & 7) + 8 * (emitter.z & 7);
+    mask[position >> 5] |= 1u << uint(position & 31);
+    return true;
+}
+
+// A singleton is cheaper in the ordinary scalar representation.
+void wlStorePlane(uint rid, ivec3 cell, uvec2 plane, uvec2 mask, uint firstMember) {
+    if (plane.x == 0u) return;
+    if (bitCount(mask.x) + bitCount(mask.y) == 1)
+        wlAppendVisibility(rid, cell, wlSources[firstMember].x, firstMember, wlPack(vec3(1.0)));
+    else
+        wlAppendPlane(rid, plane, mask);
+}
+#endif
 
 // Complementary compact triangles cover the entire opaque unit face.
 bool wlCompleteOpaqueFace(uint mask) {
@@ -355,6 +399,11 @@ bool wlOpaqueFaceBlocksBundle(uint faces, vec3 delta, vec3 radius, int axis, int
 // Integrate the visible projected extent of each native emitter. Degenerate
 // projected axes collapse to their centre and require no duplicate rays.
 void wlEvaluateTile(uint tile, ivec3 receiver, uint rid, uint opaqueFaces, inout vec3 lobes[6]) {
+#ifdef WL_PLANAR_VISIBILITY
+    uvec2 plane = uvec2(0u);
+    uvec2 mask = uvec2(0u);
+    uint firstMember = 0u;
+#endif
 #if SIMPLE_DIMENSION == -1 && ENABLE_COLOURED_LIGHTING == 1
     bool shareTileBlocker = wlCounts[0] >= wlTileBlockerMinimumSources;
     uvec2 rememberedFace = uvec2(0u);
@@ -418,8 +467,35 @@ void wlEvaluateTile(uint tile, ivec3 receiver, uint rid, uint opaqueFaces, inout
             continue;
         uvec2 packedTransfer = wlPack(tr);
         wlAccumulateLobes(lobes, source, ray, distance, wlUnpack(packedTransfer));
+#ifdef WL_PLANAR_VISIBILITY
+        // Keep the inline tail. Only group exact, equally coloured unit faces
+        // after their own occlusion tests and directional accumulation.
+        if (shareTileBlocker && source.y == 15u && wlFirstContribution[rid] != 0u
+            && all(equal(range, vec3(1.0, 0.0, 1.0))) && wlSourceBounds[index].y == 65536u
+            && all(equal(packedTransfer, wlPack(vec3(1.0))))
+            && wlAddPlaneMember(receiver, index, source, plane, mask, firstMember))
+            continue;
+#endif
         wlAppendVisibility(rid, receiver, source.x, index, packedTransfer);
     }
+#ifdef WL_PLANAR_VISIBILITY
+    wlStorePlane(rid, receiver, plane, mask, firstMember);
+#endif
+}
+
+// A change of radiant colour keeps geometric visibility valid. Resolve each
+// member against this frame's source table before updating the diffuse lobes.
+uint wlRecolourVisible(ivec3 cell, uint emitterKey, uint hint, uvec2 transfer, inout vec3 lobes[6]) {
+    uint resolved;
+    uvec4 light = wlResolveVisibilitySource(hint, emitterKey, resolved);
+    if (resolved < wlSourceCount) {
+        vec3 extent;
+        vec3 delta = wlToEmitter(resolved, light.x, cell, extent);
+        float distance = length(delta);
+        vec3 ray = distance > 0.0 ? delta / distance : vec3(0.0, 1.0, 0.0);
+        wlAccumulateLobes(lobes, light, ray, distance, wlUnpack(transfer));
+    }
+    return resolved;
 }
 
 void wlShadeReceiver(uint slot, ivec3 cell, uint group, uint bank) {
@@ -454,21 +530,36 @@ void wlShadeReceiver(uint slot, ivec3 cell, uint group, uint bank) {
             uint index;
             uvec2 item = wlLoadVisibilityNode(head, index);
             head = wlVisibilityNext(item);
+#ifdef WL_PLANAR_VISIBILITY
+            if ((item.x & wlPlanarFlag) != 0u) {
+                uvec2 mask = wlVisibilityNodes[index + 1u];
+                if (!recolour) {
+                    wlAppendPlane(rid, item, mask);
+                    continue;
+                }
+                ivec3 base = wlPlanarOrigin(item, cell);
+                uvec2 full = wlPack(vec3(1.0));
+                // The shape signature still matches. Repack the new RGBs so a
+                // uniform colour change does not leave a permanent scalar list.
+                uvec2 updatedPlane = uvec2(0u);
+                uvec2 updatedMask = uvec2(0u);
+                uint firstMember = 0u;
+                while (any(notEqual(mask, uvec2(0u)))) {
+                    uint key = wlKey(base + wlTakePlanarOffset(mask));
+                    uint resolved = wlRecolourVisible(cell, key, wlSourceCount, full, lobes);
+                    if (resolved < wlSourceCount && wlAddPlaneMember(cell, resolved,
+                        wlSources[resolved], updatedPlane, updatedMask, firstMember))
+                        continue;
+                    wlAppendVisibility(rid, cell, key, resolved, full);
+                }
+                wlStorePlane(rid, cell, updatedPlane, updatedMask, firstMember);
+                continue;
+            }
+#endif
             uint emitterKey = wlVisibilityKey(item, cell);
             uint emitter = wlVisibilitySlot(item);
             uvec2 transfer = wlVisibilityValue(index, item.y);
-            if (recolour) {
-                uint resolved;
-                uvec4 light = wlResolveVisibilitySource(emitter, emitterKey, resolved);
-                emitter = resolved;
-                if (emitter < wlSourceCount) {
-                    vec3 extent;
-                    vec3 delta = wlToEmitter(emitter, light.x, cell, extent);
-                    float d = length(delta);
-                    vec3 ray = d > 0.0 ? delta / d : vec3(0.0, 1.0, 0.0);
-                    wlAccumulateLobes(lobes, light, ray, d, wlUnpack(transfer));
-                }
-            }
+            if (recolour) emitter = wlRecolourVisible(cell, emitterKey, emitter, transfer, lobes);
             wlAppendVisibility(rid, cell, emitterKey, emitter, transfer);
         }
         if (recolour) {

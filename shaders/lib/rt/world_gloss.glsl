@@ -58,6 +58,42 @@ bool wlSurfaceEmitterOutsideResponse(ivec3 emitter, ivec3 origin, vec3 surfaceOf
     return !evaluateGloss || dot(normal, facingCorner) < -margin;
 }
 
+#ifdef WL_PLANAR_VISIBILITY
+// Cull a whole plane only if every possible centre misses both responses.
+// Each set bit then uses the same distance, area and BRDF as a scalar source.
+void wlShadePlane(uvec2 node, uint index, ivec3 relativeBase, vec3 surfaceOffset,
+                  vec3 fromCentre, float weight, bool refineDiffuse, bool evaluateGloss,
+                  SurfaceMaterial material, MaterialSpecularBasis basis, vec3 normal, vec3 view,
+                  inout vec3 gloss, inout vec3 correction) {
+    const vec3 centre = vec3(0.5, 1.0, 0.5);
+    vec3 lower = vec3(relativeBase) + centre - surfaceOffset;
+    vec3 upper = lower + vec3(7.0, 0.0, 7.0);
+    vec3 closest = max(max(lower, -upper), vec3(0.0));
+    bool nearPlane = refineDiffuse && dot(closest, closest) <= 5.001 * 5.001;
+    vec3 facing = mix(lower, upper, greaterThanEqual(normal, vec3(0.0)));
+    bool glossyPlane = evaluateGloss && dot(facing, normal) >= -0.001;
+    if (!nearPlane && !glossyPlane) return;
+
+    vec3 rgb = unpackUnorm4x8(node.y).rgb;
+    WlSurfaceEmitter lamp = WlSurfaceEmitter(vec3(0.0), vec3(1.0, 0.0, 1.0), rgb * rgb, 15.0);
+    uvec2 mask = wlVisibilityNodes[index + 1u];
+    while (any(notEqual(mask, uvec2(0u)))) {
+        ivec3 offset = wlTakePlanarOffset(mask);
+        lamp.relative = vec3(relativeBase + offset) + centre - surfaceOffset;
+        float distance = length(lamp.relative);
+        if (glossyPlane)
+            gloss += weight * wlPointGloss(lamp, material, basis, normal, view, distance);
+        if (nearPlane && distance < 5.0) {
+            float fade = 1.0 - smoothstep(2.0, 5.0, distance);
+            vec3 onGrid = lamp.relative + fromCentre;
+            vec3 gridDiffuse = wlPointDiffuse(lamp, onGrid, normal, length(onGrid), 0.0);
+            vec3 localDiffuse = wlPointDiffuse(lamp, lamp.relative, normal, distance, length(lamp.extent) * 0.45);
+            correction += weight * fade * (localDiffuse - gridDiffuse);
+        }
+    }
+}
+#endif
+
 // Diffuse and glossy terms use the same per-source RGB visibility. Retain the
 // broad cached field and replace each near lamp's interpolated distance term
 // by its surface value. A smooth 2–5 block blend avoids a sampling boundary.
@@ -88,6 +124,14 @@ vec3 wlGlossFromSamples(SurfaceMaterial material, vec3 normal, vec3 tangent, vec
             uint index;
             uvec2 item = wlLoadVisibilityNode(head, index);
             head = wlVisibilityNext(item);
+#ifdef WL_PLANAR_VISIBILITY
+            if ((item.x & wlPlanarFlag) != 0u) {
+                ivec3 relativeBase = wlPlanarOrigin(item, cell) - origin;
+                wlShadePlane(item, index, relativeBase, cellOffset, fromCentre, weights[i],
+                    refineDiffuse, evaluateGloss, material, basis, normal, view, sum, diffuseCorrection);
+                continue;
+            }
+#endif
             ivec3 emitterCell = wlVisibilityCell(item, cell);
             uint emitter = wlKey(emitterCell);
             if (emitter != lastKey) {
