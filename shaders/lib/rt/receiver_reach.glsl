@@ -1,6 +1,6 @@
-// A segment starts at a cell centre. The maximum level is fifteen and the
-// projected sample offsets are at most 0.27, so five half-cell bits per
-// direction enclose the whole bundle. Quantize outwards after the solve.
+// Segments start at a cell centre. Panel samples stop at the native
+// level radius. Individual lamps can extend at most 0.27 per axis
+// beyond it. Quantize the bounds outwards in five half-cell bits.
 const uint wlReachValid = 0x80000000u;
 vec3 wlReachNegative;
 vec3 wlReachPositive;

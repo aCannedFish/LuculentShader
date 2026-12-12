@@ -17,6 +17,8 @@ WlSurfaceEmitter wlReadSurfaceEmitter(uint key, uint storedSlot, ivec3 cell, vec
     source.y = wlReadSourceHeight(slot);
     uvec3 bounds = uvec3(wlReadSourceBounds(slot), wlReadSourceBoundsZ(slot));
     vec3 extent;
+    // The dense list is consumed separately by wlReadField. All individual
+    // records here still describe the native block's original bounds.
     vec3 centre = wlEmitterCentre(bounds, wlReadEmitterAnchor(slot), extent);
     vec3 rgb = unpackUnorm4x8(lamp.z).rgb;
     return WlSurfaceEmitter(vec3(source - cell) + centre - cellOffset,
@@ -135,6 +137,23 @@ void wlShadePlane(inout uvec4 heads, uvec4 cellKeys, vec4 weights, ivec3 origin,
 }
 #endif
 
+// The cached inverse distance shifts the mean incoming direction from the
+// cell centre onto this fragment. For a coplanar light sheet the normal
+// component cancels, including when several different distances contribute.
+WlSurfaceEmitter wlReadField(uint head, vec3 fromCentre, vec3 normal) {
+    uint first = wlFieldIndex(head);
+    uvec2 energy = wlVisibilityNodes[first + 1u];
+    uvec2 moment = wlVisibilityNodes[first + 2u];
+    vec2 spread = unpackHalf2x16(energy.y);
+    vec2 depth = unpackHalf2x16(moment.y);
+    vec3 flux = vec3(unpackHalf2x16(energy.x), spread.x);
+    vec3 direction = vec3(unpackHalf2x16(moment.x), depth.x) - fromCentre * depth.y;
+    if (dot(normal, direction) <= 0.0005 || dot(direction, direction) <= 1e-6) flux = vec3(0.0);
+    // The field has integrated falloff already. Pass its angular variance
+    // in the unused extent channel, without another emitter lookup.
+    return WlSurfaceEmitter(direction, vec3(spread.y, 0.0, 0.0), flux, 0.0);
+}
+
 // Diffuse and glossy terms use the same per-source RGB visibility. Retain the
 // broad cached field and replace each near lamp's interpolated distance term
 // by its surface value. A smooth 2–5 block blend avoids a sampling boundary.
@@ -151,7 +170,8 @@ vec3 wlGlossFromSamples(SurfaceMaterial material, vec3 normal, vec3 tangent, vec
     vec3 sum = vec3(0.0);
     diffuseCorrection = vec3(0.0);
     evaluateGloss = evaluateGloss && dot(normal, view) > 0.0;
-    if (!refineDiffuse && !evaluateGloss) return sum;
+    if ((!refineDiffuse && !evaluateGloss) || all(greaterThanEqual(receivers, uvec4(wlReceiverCount))))
+        return sum;
     MaterialSpecularBasis basis;
     if (evaluateGloss) basis = materialSpecularBasis(normal, tangent, view, anisotropy);
     ivec3 origin = ivec3(floor(world));
@@ -161,10 +181,15 @@ vec3 wlGlossFromSamples(SurfaceMaterial material, vec3 normal, vec3 tangent, vec
     // or points at the original per-lamp path for tinted and partial coverage.
     uvec4 heads = uvec4(0u);
     uvec4 cellKeys = uvec4(0u);
+    uvec4 fields = uvec4(0u);
     for (int i = 0; i < 4; ++i) {
         if (receivers[i] >= wlReceiverCount || weights[i] == 0.0) continue;
         heads[i] = wlReadFirstContribution(bank + receivers[i]);
         cellKeys[i] = wlReadReceiverKeys(receivers[i]);
+        if ((heads[i] & wlFieldRoot) != 0u) {
+            if (evaluateGloss) fields[i] = heads[i];
+            heads[i] = wlVisibilityNodes[wlFieldIndex(heads[i])].x;
+        }
     }
     while (any(notEqual(heads & wlPlaneLink, uvec4(0u)))) {
         wlShadePlane(heads, cellKeys, weights, origin, cellOffset, refineDiffuse, evaluateGloss,
@@ -174,32 +199,63 @@ vec3 wlGlossFromSamples(SurfaceMaterial material, vec3 normal, vec3 tangent, vec
     for (int i = 0; i < 4; ++i) {
 #ifdef WL_PLANAR_VISIBILITY
         uint head = heads[i];
-        if (head == 0u) continue;
+        uint field = fields[i];
+        if ((head | field) == 0u) continue;
         ivec3 cell = wlPosition(cellKeys[i], origin);
 #else
         uint receiver = receivers[i];
         if (receiver >= wlReceiverCount || weights[i] == 0.0) continue;
-        ivec3 cell = wlPosition(wlReadReceiverKeys(receiver), origin);
         uint head = wlReadFirstContribution(bank + receiver);
+        if (head == 0u) continue;
+        ivec3 cell = wlPosition(wlReadReceiverKeys(receiver), origin);
+        uint field = 0u;
+        if ((head & wlFieldRoot) != 0u) {
+            if (evaluateGloss) field = head;
+            head = wlVisibilityNodes[wlFieldIndex(head)].x;
+        }
 #endif
         vec3 fromCentre = cellOffset - (vec3(cell - origin) + 0.5);
-        while (head != 0u) {
-            uint index;
-            uvec2 item = wlLoadVisibilityNode(head, index);
-            head = wlVisibilityNext(item);
+        // A single GGX evaluation site serves both types. Keep it inside
+        // the nonempty-list loop so ordinary pixels pay no field setup.
+        while ((head | field) != 0u) {
+            bool aggregated = field != 0u;
+            vec3 visibility = vec3(weights[i]);
+            uvec2 item = uvec2(0u);
+            if (!aggregated) {
+                uint index;
+                item = wlLoadVisibilityNode(head, index);
+                head = wlVisibilityNext(item);
+                visibility *= wlUnpack(wlVisibilityValue(index, item.y));
+            }
             ivec3 emitterCell = wlVisibilityCell(item, cell);
-            uint emitter = wlKey(emitterCell);
-            if (emitter != lastKey) {
+            uint emitter = aggregated ? 0u : wlKey(emitterCell);
+            if (aggregated || emitter != lastKey) {
                 lastKey = emitter;
-                lastRejected = wlSurfaceEmitterOutsideResponse(emitterCell, origin, cellOffset,
+                lastRejected = !aggregated && wlSurfaceEmitterOutsideResponse(emitterCell, origin, cellOffset,
                     normal, refineDiffuse, evaluateGloss);
                 if (lastRejected) continue;
-                lastLamp = wlReadSurfaceEmitter(emitter, wlVisibilitySlot(item), origin, cellOffset);
+                if (aggregated) {
+                    lastLamp = wlReadField(field, fromCentre, normal);
+                    field = 0u;
+                } else {
+                    lastLamp = wlReadSurfaceEmitter(emitter, wlVisibilitySlot(item), origin, cellOffset);
+                }
                 float distance = length(lastLamp.relative);
-                if (evaluateGloss)
-                    lastGloss = wlPointGloss(lastLamp, material, basis, normal, view, distance);
+                if (evaluateGloss) {
+                    vec3 power = lastLamp.colour;
+                    float variance = lastLamp.extent.x;
+                    if (!aggregated) {
+                        power *= lpvSourceEnergy(distance, lastLamp.level);
+                        float angle = min(0.5, length(lastLamp.extent) * 0.25 / max(distance, 0.5));
+                        variance = angle * angle;
+                    }
+                    SurfaceMaterial lit = material;
+                    lit.roughness = sqrt(min(1.0, material.roughness * material.roughness + variance));
+                    lastGloss = materialAnisotropicSpecularWithBasis(lit, basis, normal, view,
+                        lastLamp.relative / max(distance, 0.001), power);
+                }
                 if (refineDiffuse) {
-                    nearWeight = 1.0 - smoothstep(2.0, 5.0, distance);
+                    nearWeight = aggregated ? 0.0 : 1.0 - smoothstep(2.0, 5.0, distance);
                     if (nearWeight > 0.0) {
                         // Finite emitter width keeps the core from getting a
                         // narrow peak where the wall passes close to the lamp.
@@ -210,7 +266,6 @@ vec3 wlGlossFromSamples(SurfaceMaterial material, vec3 normal, vec3 tangent, vec
             }
             // A repeated key can also be rejected at the next receiver tap.
             if (lastRejected) continue;
-            vec3 visibility = weights[i] * wlUnpack(wlVisibilityValue(index, item.y));
             sum += visibility * lastGloss;
             if (nearWeight > 0.0) {
                 vec3 onGrid = lastLamp.relative + fromCentre;

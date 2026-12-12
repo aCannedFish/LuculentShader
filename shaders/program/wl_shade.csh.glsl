@@ -23,6 +23,15 @@ const ivec3 workGroups = ivec3(1024, 8, 1);
 #endif
 
 #if ENABLE_COLOURED_LIGHTING == 1 || GI_QUALITY > 0
+// Compile the normal path without moment state or panel ray arithmetic.
+// The Nether optical fallback already runs only for crowded scenes and
+// accepts both record types in a single recovery dispatch.
+#if defined(WL_AREA_DISPATCH) || defined(WL_DENSE_OPTICAL_DISPATCH)
+const bool wlAcceptPanels = true;
+#else
+const bool wlAcceptPanels = false;
+#endif
+
 // Return the first native interface on this section of the local-light ray.
 // Only the source's own triangles may be skipped at its endpoint.
 bool wlHit(RtTriangle tri, uint emitter, vec3 start, vec3 ray, float low, inout float high,
@@ -277,18 +286,70 @@ bool wlSameBlocker(uvec2 blocker, ivec3 receiver, vec3 ray, float distance, uint
 vec3 wlToEmitter(uint index, uint key, ivec3 receiver, out vec3 extent) {
     ivec3 cell = wlPosition(key, receiver);
     cell.y = wlSourceHeight[index];
+    if (wlAcceptPanels && wlAreaLight(wlSources[index]))
+        return vec3(cell - receiver) + wlAreaCentre(wlSources[index].w >> 19u, extent) - 0.5;
     uvec3 bounds = uvec3(wlSourceBounds[index], wlSourceBoundsZ[index]);
     vec3 centre = wlEmitterCentre(bounds, wlEmitterAnchor[index], extent);
     return vec3(cell - receiver) + centre - 0.5;
 }
 
-void wlAccumulateLobes(inout vec3 lobes[6], uvec4 source, vec3 ray, float distance, vec3 transfer) {
-    vec3 rgb = unpackUnorm4x8(source.z).rgb;
-    vec3 flux = rgb * rgb * lpvSourceEnergy(distance, float(source.y)) * transfer;
+// The diffuse solve stays directional. A separate first moment represents
+// the broad specular response of dense faces after actual RGB transmission.
+vec3 wlFieldFlux;
+vec3 wlFieldDirection;
+float wlFieldInverse;
+float wlFieldVariance;
+uint wlFieldHead;
+
+void wlAddDirection(inout vec3 lobes[6], uvec4 source, vec3 ray, float distance, vec3 flux,
+                    vec3 extent) {
+    if (wlAcceptPanels && wlAreaLight(source)) {
+        float weight = dot(flux, vec3(0.2126, 0.7152, 0.0722));
+        float inverse = 1.0 / max(distance, 0.5);
+        wlFieldFlux += flux;
+        wlFieldDirection += weight * ray;
+        wlFieldInverse += weight * inverse;
+        wlFieldVariance += weight * min(0.25, dot(extent, extent) * 0.0625 * inverse * inverse);
+    }
     for (int face = 0; face < 6; ++face) {
         float cosine = ray[face / 2] * ((face & 1) == 0 ? 1.0 : -1.0);
         lobes[face] += flux * (0.35 + 0.65 * max(cosine, 0.0));
     }
+}
+
+// A uniform square grid of quadrature points prevents an artificial
+// four-block beat. Nudge the points inside their owner at lattice ties.
+vec3 wlPanelOffset(vec3 extent) {
+    return 0.25 * extent - 0.0005 * step(vec3(3.5), extent);
+}
+
+// Reconstruct the angular distribution from the known panel. The RGB
+// transfer already includes the total power and the four shadow queries.
+// Normalise the angular weights so full and partial replay agree exactly.
+void wlAccumulateLobes(inout vec3 lobes[6], uvec4 source, vec3 ray, float distance, vec3 transfer,
+                       vec3 extent) {
+    vec3 rgb = unpackUnorm4x8(source.z).rgb;
+    vec3 flux = rgb * rgb * transfer;
+    if (!wlAcceptPanels || !wlAreaLight(source)) {
+        wlAddDirection(lobes, source, ray, distance, flux * lpvSourceEnergy(distance, float(source.y)), extent);
+        return;
+    }
+    int axis = int((source.w >> 23u) & 3u);
+    int a = (axis + 1) % 3;
+    vec3 offset = wlPanelOffset(extent);
+    vec3 delta = ray * distance;
+    vec3 tangent = vec3(0.0);
+    tangent[a] = offset[a];
+    vec3 bitangent = offset - tangent;
+    mat4x3 points = mat4x3(delta - offset, delta + tangent - bitangent,
+                          delta - tangent + bitangent, delta + offset);
+    vec4 lengths = vec4(length(points[0]), length(points[1]), length(points[2]), length(points[3]));
+    vec4 weights;
+    for (int i = 0; i < 4; ++i)
+        weights[i] = lpvSourceEnergy(lengths[i], float(source.y)) / lengths[i];
+    weights /= max(dot(weights, vec4(1.0)), 1e-16);
+    for (int i = 0; i < 4; ++i)
+        wlAddDirection(lobes, source, points[i] / lengths[i], lengths[i], flux * weights[i], extent * 0.5);
 }
 
 // All area-light samples lie within this box. Use the native bin certificate
@@ -369,6 +430,41 @@ void wlAppendVisibility(uint rid, ivec3 receiver, uint emitter, uint sourceSlot,
     }
     wlVisibilityNodes[writeIndex] = uvec2(previous, bits);
     wlFirstContribution[rid] = writeIndex + 1u;
+}
+
+// Keep physical visibility records available for colour and occlusion
+// changes, but let raster consumers bypass the entire dense list.
+void wlStoreTransfer(uint rid, ivec3 cell, uint key, uint hint, uvec2 transfer, bool field) {
+    uint ordinary = wlFirstContribution[rid];
+    if (field) wlFirstContribution[rid] = wlFieldHead;
+    wlAppendVisibility(rid, cell, key, hint, transfer);
+    if (field) {
+        wlFieldHead = wlFirstContribution[rid];
+        wlFirstContribution[rid] = ordinary;
+    }
+}
+
+// Reuse unchanged moments verbatim. A colour change or partial visibility
+// update instead integrates the retained and refreshed records together.
+void wlPublishField(uint rid, uint cached) {
+    if (!wlAcceptPanels || wlFieldHead == 0u) return;
+    uint first;
+    if (!wlReserveVisibility(rid, 3u, first)) return;
+    wlVisibilityNodes[first] = uvec2(wlFirstContribution[rid], wlFieldHead);
+    if (cached != 0u) {
+        uint old = wlFieldIndex(cached);
+        wlVisibilityNodes[first + 1u] = wlVisibilityNodes[old + 1u];
+        wlVisibilityNodes[first + 2u] = wlVisibilityNodes[old + 2u];
+    } else {
+        float scale = 1.0 / max(dot(wlFieldFlux, vec3(0.2126, 0.7152, 0.0722)), 1e-12);
+        vec3 mean = wlFieldDirection * scale;
+        float variance = wlFieldVariance * scale + 0.5 * max(0.0, 1.0 - dot(mean, mean));
+        wlVisibilityNodes[first + 1u] = uvec2(packHalf2x16(wlFieldFlux.rg),
+            packHalf2x16(vec2(wlFieldFlux.b, variance)));
+        wlVisibilityNodes[first + 2u] = uvec2(packHalf2x16(mean.xy),
+            packHalf2x16(vec2(mean.z, wlFieldInverse * scale)));
+    }
+    wlFirstContribution[rid] = wlFieldRoot | (first + 1u);
 }
 
 #ifdef WL_PLANAR_VISIBILITY
@@ -453,8 +549,8 @@ uint wlReceiverOpaqueFaces(ivec3 receiver, uint slot, uint previousBank) {
     return opaqueFaces;
 }
 
-// The dominant axis is unchanged by the projected area taps. Require each
-// tap to cross that same face in its interior and before the ray endpoint.
+// Reject a bundle only when every tap crosses the same opaque face in
+// its interior and before the ray endpoint, even for oblique panels.
 bool wlOpaqueFaceBlocksBundle(uint faces, vec3 delta, vec3 radius, int axis, int a, int b) {
     uint side = uint(2 * axis + int(delta[axis] > 0.0));
     if ((faces & (1u << side)) == 0u) return false;
@@ -480,10 +576,10 @@ void wlEvaluateTile(uint tile, ivec3 receiver, uint rid, uint opaqueFaces, inout
     uvec2 rememberedFace = uvec2(0u);
     uint rememberedSource = 0u;
 #endif
-    for (uint member = wlSourceTiles[tile].y; member != 0u;) {
+    for (uint member = wlSourceTiles[tile].y & wlLightLinkMask; member != 0u;) {
         uint index = member - 1u;
         uvec4 source = wlSources[index];
-        member = source.w;
+        member = source.w & wlLightLinkMask;
 #ifdef WL_DENSE_GROUP_RANGE
         if (wlPartialSolve && !wlChangedPath(wlPosition(source.x, receiver), receiver)) continue;
 #endif
@@ -497,20 +593,30 @@ void wlEvaluateTile(uint tile, ivec3 receiver, uint rid, uint opaqueFaces, inout
         // Each sample follows its own visibility ray, including through glass.
         vec3 absRay = abs(ray);
         int axis = absRay.x > max(absRay.y, absRay.z) ? 0 : (absRay.y > absRay.z ? 1 : 2);
+        bool area = wlAcceptPanels && wlAreaLight(source);
+        if ((source.w & (wlFieldSourceBit | wlFaceSourceBit)) != 0u) {
+            int faceAxis = int((source.w >> 23u) & 3u);
+            float side = (source.w & (1u << 25u)) != 0u ? 1.0 : -1.0;
+            if (side * delta[faceAxis] >= 0.0) continue;
+            if (area) axis = faceAxis;
+        }
         int a = (axis + 1) % 3, b = (axis + 2) % 3;
         vec3 tr = vec3(0.0);
         int width = range[a] > 0.0 ? 2 : 1;
         int height = range[b] > 0.0 ? 2 : 1;
         int taps = width * height;
         vec3 radius = vec3(0.0);
-        radius[a] = 0.27 * range[a];
-        radius[b] = 0.27 * range[b];
+        if (area) radius = wlPanelOffset(range);
+        else {
+            radius[a] = 0.27 * range[a];
+            radius[b] = 0.27 * range[b];
+        }
 #ifdef WL_DENSE_GROUP_RANGE
         bool needsPath = false;
 #endif
         if (opaqueFaces != 0u && wlOpaqueFaceBlocksBundle(opaqueFaces, delta, radius, axis, a, b))
             continue;
-        if (taps > 1 && wlEmptyBeam(receiver, 0.5 + delta - radius, 0.5 + delta + radius)) {
+        if (!area && taps > 1 && wlEmptyBeam(receiver, 0.5 + delta - radius, 0.5 + delta + radius)) {
             tr = vec3(1.0);
         } else {
 #if SIMPLE_DIMENSION == -1 && ENABLE_COLOURED_LIGHTING == 1
@@ -520,12 +626,23 @@ void wlEvaluateTile(uint tile, ivec3 receiver, uint rid, uint opaqueFaces, inout
             uvec2 blocker = uvec2(0u);
             for (int k = 0; k < taps; ++k) {
                 vec3 aim = delta;
-                aim[a] += range[a] * ((k % width) == 0 ? -0.27 : 0.27);
-                aim[b] += range[b] * ((k / width) == 0 ? -0.27 : 0.27);
+                aim[a] += (k % width) == 0 ? -radius[a] : radius[a];
+                aim[b] += (k / width) == 0 ? -radius[b] : radius[b];
                 float d = length(aim);
                 vec3 direction = aim / max(d, 0.0001);
-                if (!wlSameBlocker(blocker, receiver, direction, d, source.x)) {
-                    tr += wlTransmission(receiver, direction, d, source.x, blocker);
+                uint owner = source.x;
+                float weight = 1.0;
+                if (area) {
+                    if (d >= float(source.y)) continue;
+                    // Exclude only the physical block under this quadrature
+                    // point. Glass, actors and the other blocks still occlude.
+                    ivec3 sampleCell = receiver + ivec3(floor(aim + 0.5));
+                    sampleCell[axis] = wlPosition(source.x, receiver)[axis];
+                    owner = wlKey(sampleCell);
+                    weight = range[a] * range[b] * abs(direction[axis]) * lpvSourceEnergy(d, float(source.y));
+                }
+                if (!wlSameBlocker(blocker, receiver, direction, d, owner)) {
+                    tr += weight * wlTransmission(receiver, direction, d, owner, blocker);
 #ifdef WL_DENSE_GROUP_RANGE
                     // Only a compact face proves a fixed blocker. Keep all
                     // triangle, glass and uncertain paths, even at zero RGB.
@@ -544,11 +661,13 @@ void wlEvaluateTile(uint tile, ivec3 receiver, uint rid, uint opaqueFaces, inout
                 }
             }
             tr /= float(taps);
+            if (area) tr *= 1.0 - smoothstep(float(source.y) - 1.0, float(source.y), distance);
         }
 #ifdef WL_DENSE_GROUP_RANGE
         if (needsPath || any(greaterThan(tr, vec3(0.0)))) {
-            wlReachNegative = max(wlReachNegative, radius - delta);
-            wlReachPositive = max(wlReachPositive, radius + delta);
+            // Only points inside the native 15-block support were traced.
+            wlReachNegative = max(wlReachNegative, min(radius - delta, vec3(15.5)));
+            wlReachPositive = max(wlReachPositive, min(radius + delta, vec3(15.5)));
         }
 #endif
         if (max(tr.x, max(tr.y, tr.z)) <= 0.0)
@@ -559,7 +678,11 @@ void wlEvaluateTile(uint tile, ivec3 receiver, uint rid, uint opaqueFaces, inout
         // to be black now but can brighten without a new visibility query.
         wlVisibleLevels |= wlLevelBit(source.y);
 #endif
-        wlAccumulateLobes(lobes, source, ray, distance, wlUnpack(packedTransfer));
+        wlAccumulateLobes(lobes, source, ray, distance, wlUnpack(packedTransfer), range);
+        if (area) {
+            wlStoreTransfer(rid, receiver, source.x, index, packedTransfer, true);
+            continue;
+        }
 #ifdef WL_PLANAR_VISIBILITY
         // Keep the inline tail. Only group exact, equally coloured unit faces
         // after their own occlusion tests and directional accumulation.
@@ -589,7 +712,7 @@ uint wlRecolourVisible(ivec3 cell, uint emitterKey, uint hint, uvec2 transfer, i
         vec3 delta = wlToEmitter(resolved, light.x, cell, extent);
         float distance = length(delta);
         vec3 ray = distance > 0.0 ? delta / distance : vec3(0.0, 1.0, 0.0);
-        wlAccumulateLobes(lobes, light, ray, distance, wlUnpack(transfer));
+        wlAccumulateLobes(lobes, light, ray, distance, wlUnpack(transfer), extent);
     }
     return resolved;
 }
@@ -603,6 +726,11 @@ void wlShadeReceiver(uint slot, ivec3 cell, uint group, uint bank) {
     uint rid = bank * wlReceiverCount + slot;
     uint oldRid = (1u - bank) * wlReceiverCount + slot;
     wlFirstContribution[rid] = 0u;
+    wlFieldHead = 0u;
+    wlFieldFlux = vec3(0.0);
+    wlFieldDirection = vec3(0.0);
+    wlFieldInverse = 0.0;
+    wlFieldVariance = 0.0;
 #ifdef WL_PLANAR_VISIBILITY
     wlPlaneHead = 0u;
 #endif
@@ -642,6 +770,10 @@ void wlShadeReceiver(uint slot, ivec3 cell, uint group, uint bank) {
     wlPartialSolve = false;
     if (consecutive && dense && sameMode && !reuse && checkPaths) {
         wlPartialSolve = wlPrepareChange(cell, oldReach, old.y - baseSignature);
+        // A four-block face may extend two blocks beyond the stored
+        // representative. Both sides of partial replay use this same bound.
+        if (wlAcceptPanels && wlPartialSolve && (wlGroupFlags[group] & wlAreaGroupBit) != 0u)
+            wlChangeExtent += vec3(4.0);
         // Rebuild all diffuse lobes from retained and retraced transfers together.
         recolour = recolour || wlPartialSolve;
         reuse = wlPartialSolve;
@@ -658,7 +790,21 @@ void wlShadeReceiver(uint slot, ivec3 cell, uint group, uint bank) {
             wlFirstContribution[rid] = previousHead;
             return;
         }
-        for (uint head = previousHead; head != 0u;) {
+        uint cached = wlAcceptPanels ? previousHead & wlFieldRoot : 0u;
+        uint fieldList = 0u;
+        bool readingField = false;
+        if (cached != 0u) {
+            cached = previousHead;
+            uvec2 lists = wlVisibilityNodes[wlFieldIndex(previousHead)];
+            previousHead = lists.x;
+            fieldList = lists.y;
+        }
+        for (uint head = previousHead; head != 0u || fieldList != 0u;) {
+            if (head == 0u) {
+                head = fieldList;
+                fieldList = 0u;
+                readingField = true;
+            }
             uint index;
             uvec2 item = wlLoadVisibilityNode(head, index);
             head = wlVisibilityNext(item);
@@ -697,13 +843,14 @@ void wlShadeReceiver(uint slot, ivec3 cell, uint group, uint bank) {
             uint emitter = wlVisibilitySlot(item);
             uvec2 transfer = wlVisibilityValue(index, item.y);
             if (recolour) emitter = wlRecolourVisible(cell, emitterKey, emitter, transfer, lobes);
-            wlAppendVisibility(rid, cell, emitterKey, emitter, transfer);
+            wlStoreTransfer(rid, cell, emitterKey, emitter, transfer, readingField);
         }
 #ifdef WL_DENSE_GROUP_RANGE
         if (!wlPartialSolve) wlPublishPlanes(rid);
         reuse = !wlPartialSolve;
 #endif
         if (reuse) {
+            wlPublishField(rid, recolour ? 0u : cached);
             if (recolour) {
                 for (int face = 0; face < 6; ++face)
                     wlLobes[slot * 6u + uint(face)] = wlPack(lobes[face]);
@@ -752,6 +899,7 @@ void wlShadeReceiver(uint slot, ivec3 cell, uint group, uint bank) {
     if (checkPaths)
         wlHistory[slot].y = baseSignature + wlPathSignature(cell, reach);
 #endif
+    wlPublishField(rid, 0u);
     for (int k = 0; k < 6; ++k)
         wlLobes[slot * 6u + uint(k)] = wlPack(lobes[k]);
 }
@@ -791,6 +939,10 @@ void main() {
         uint group = wlLitList[bank * wlTileCount + i];
         uint mask = wlShadeMasks[8u * group + uint(octant)][lane >> 5];
         if ((mask & (1u << uint(lane & 31))) == 0u) continue;
+        // Both dispatches read the same queue. Ownership is exclusive,
+        // including when the source-link arena falls back to a tile scan.
+        bool field = (wlGroupFlags[group] & wlAreaGroupBit) != 0u;
+        if (field != wlAcceptPanels) continue;
 
         ivec3 tile = wlPosition(wlLitKeys[bank * wlTileCount + group], reference);
         ivec3 cell = tile * 8 + corner + inside;

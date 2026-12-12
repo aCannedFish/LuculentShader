@@ -177,6 +177,26 @@ def verify(root):
     if "buffer WorldLightVisibility" in cache:
         limit=int(re.search(r"wlContributionLimit = (\d+)u;",cache)[1])
         assert int(re.search(r"(?m)^bufferObject\.8=(\d+)$",properties)[1])==limit*2*8
+        # Area descriptors share a source link. Only the root of a receiver
+        # list can reference a moment header, never an ordinary next pointer.
+        area = (rt / "area_lights.glsl").read_text(encoding="utf8")
+        link_mask = int(re.search(r"wlLightLinkMask = (0x[\da-f]+)u", area)[1], 16)
+        field_bit = int(re.search(r"wlFieldSourceBit = 1u << (\d+)u", area)[1])
+        face_bit = int(re.search(r"wlFaceSourceBit = 1u << (\d+)u", area)[1])
+        root_flag = int(re.search(r"wlFieldRoot = (0x[\da-f]+)u", cache)[1], 16)
+        next_mask = int(re.search(r"wlVisibilityNextMask = (0x[\da-f]+)u", cache)[1], 16)
+        assert source_count <= link_mask == (1 << 19) - 1 and field_bit == 19 + 7
+        assert face_bit == field_bit + 1 and face_bit < 32
+        assert 2 * limit < 1 << 24 and root_flag == 1 << 29 and not root_flag & next_mask
+        for dimension in (root, root / "world-1", root / "world1"):
+            construction = (dimension / "shadowcomp2_a.csh").read_text(encoding="utf8")
+            assert '#include "/program/wl_areas.csh.glsl"' in construction
+            for base, panel in (("prepare6", "prepare6_a"), ("deferred_b", "deferred_c")):
+                for entry in (base, panel):
+                    stage = (dimension / (entry + ".csh")).read_text(encoding="utf8")
+                    assert '#include "/program/wl_shade.csh.glsl"' in stage
+                    assert ("#define WL_AREA_DISPATCH" in stage) == (entry == panel)
+                    assert ("#define WL_LATE_RECEIVER_DISPATCH" in stage) == (base == "deferred_b")
     triangle_limit=int(re.search(r"wlTriangleLimit = (\d+)u;",geometry)[1])
     assert int(re.search(r"(?m)^bufferObject\.5=(\d+)$",properties)[1])==geometry_words*4+triangle_limit*64
     verify_reads(index,"wlIndexWords",lookup)

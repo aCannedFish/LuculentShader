@@ -1,6 +1,7 @@
 // Labpbr for forward.
 #ifndef LIB_LABPBR_GLSL
 #define LIB_LABPBR_GLSL
+#include "/lib/surface/tangent_normal.glsl"
 
 struct LabPbrMaterial {
     vec3 albedo;
@@ -72,9 +73,7 @@ LabPbrMaterial decodeLabPbr(vec3 albedo, vec4 specularMap, vec4 normalMap) {
     int emissive = int(floor(specularMap.a * 255.0 + 0.5));
     m.emission = emissive < 255 ? float(emissive) / 254.0 : 0.0;
     // XY采用纹理坐标正方向的DirectX约定，切线基的bitangent须指向纹理V增大方向。
-    vec2 xy = normalMap.rg * 2.0 - 1.0;
-    float z = sqrt(max(1.0 - dot(xy, xy), 0.0));
-    m.tangentNormal = normalize(vec3(xy, z));
+    m.tangentNormal = labPbrTangentNormal(normalMap.rg);
     m.ao = clamp(normalMap.b, 0.0, 1.0);
     m.height = clamp(normalMap.a, 0.0, 1.0);
     return m;

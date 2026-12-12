@@ -1,5 +1,6 @@
 #ifndef LUCULENT_WORLD_LIGHTS
 #define LUCULENT_WORLD_LIGHTS
+#include "/lib/rt/area_lights.glsl"
 // Keys are on the world block lattice. Modular differences are exact throughout
 // the supported Java render diameter (up to 32 chunks, vanilla height 384).
 // The occupied bit is independent of the key, including at negative positions.
@@ -76,7 +77,7 @@ layout(std430, binding = 4) buffer WorldLightIndex {
     // bin links, receivers, overflow flags, group links, glossy entries,
     // compact cells and irradiance cache hits.
     uint wlCounts[16];
-    uvec4 wlSources[262144]; // block key, emitted level, ranked RGB, next
+    uvec4 wlSources[262144]; // block key, level, ranked RGB, link and optional face descriptor
     uint wlSourceList[262144];
     uvec2 wlSourceTiles[65536]; // tile key, first source
     uint wlSourceTileList[65536];

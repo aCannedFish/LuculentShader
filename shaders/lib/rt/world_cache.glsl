@@ -58,6 +58,13 @@ const uint wlInlineVisibility = 0x80000000u;
 const uint wlVisibilityNextMask = 0xc0ffffffu;
 const uint wlVisibilitySlotValid = 0x10000000u;
 
+// This bit is reserved on the root link only. It introduces an ordinary
+// list, a second list for visibility replay, and two angular moment records.
+const uint wlFieldRoot = 0x20000000u;
+uint wlFieldIndex(uint root) {
+    return (root & 0xffffffu) - 1u;
+}
+
 #if SIMPLE_DIMENSION == -1 && ENABLE_COLOURED_LIGHTING == 1 && DEBUG_VIEW == 0
 #define WL_PLANAR_VISIBILITY
 #include "/lib/rt/planar_visibility.glsl"

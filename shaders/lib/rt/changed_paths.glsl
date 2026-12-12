@@ -2,8 +2,8 @@
 // the same physical block and the same bounds. All positions are relative
 // to the receiver centre, in half-block units.
 bool wlPartialSolve;
-vec3 wlChangeCentre;
-vec3 wlChangeExtent;
+vec3 wlChangeCentre = vec3(0.0);
+vec3 wlChangeExtent = vec3(0.0);
 
 uvec3 wlOccupiedAxes(uvec3 data) {
     return uvec3(data.y & 65535u, data.z, data.y >> 16u);

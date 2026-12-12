@@ -4,6 +4,7 @@
 #include "/lib/uniforms.glsl"
 #include "/lib/rt/world_lights.glsl"
 #include "/lib/rt/receiver_view.glsl"
+bool wlHasArea;
 #if SIMPLE_DIMENSION == -1 && ENABLE_COLOURED_LIGHTING == 1 && DEBUG_VIEW == 0
 #define WL_DENSE_GROUP_RANGE
 #include "/lib/rt/dense_group_range.glsl"
@@ -39,6 +40,7 @@ void wlIncludeGroup(uint source, ivec3 receiver, inout ivec3 first, inout ivec3 
     ivec3 tile = wlPosition(key, receiver);
     first = min(first, tile);
     last = max(last, tile);
+    wlHasArea = wlHasArea || (wlSourceTiles[source].y & wlAreaTileBit) != 0u;
 #ifdef WL_DENSE_GROUP_RANGE
     uint lanes = wlShadowBounds[source].w;
     wlIncidentChanges |= wlChangedLevels[source].x;
@@ -64,6 +66,7 @@ void main() {
 
     ivec3 first = tile;
     ivec3 last = tile;
+    wlHasArea = false;
 #ifdef WL_DENSE_GROUP_RANGE
     wlRayFirst = tile * 16 + 1;
     wlRayLast = tile * 16 + 15;
@@ -105,6 +108,7 @@ void main() {
             }
         }
     }
+    if (wlHasArea) wlGroupFlags[slot] |= wlAreaGroupBit;
 #ifdef WL_DENSE_GROUP_RANGE
     wlTileSignature[slot] = uvec4(geometry, sources, direct);
     if (checkPaths) wlGroupFlags[slot] |= wlCheckDynamicPaths;
